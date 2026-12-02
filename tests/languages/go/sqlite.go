@@ -5,6 +5,8 @@ package languages
 
 // The host package ships libsqlite3.so.0. The unversioned libsqlite3.so
 // linker name is not installed with that package.
+// Go 1.27 rejects -l:<file> unless CGO_LDFLAGS_ALLOW permits it; the
+// Makefile sets that for this one flag.
 #include <stdlib.h>
 
 #define SQLITE_OK 0

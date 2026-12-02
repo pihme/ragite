@@ -40,7 +40,7 @@ jobs:
         with:
           save-cache: "true"
 
-      - uses: cachix/install-nix-action@bb0495a1086c46893eee56f32fd192dfe4a15bb9 # v32.0.0
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
       - run: bash .github/scripts/load-nix-env.sh ./nix/bindings
 
       - name: Test
@@ -63,7 +63,7 @@ jobs:
       - name: Set up Git LFS models
         uses: ./.github/actions/setup-lfs-models
 
-      - uses: cachix/install-nix-action@bb0495a1086c46893eee56f32fd192dfe4a15bb9 # v32.0.0
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
       - run: bash .github/scripts/load-nix-env.sh ./nix/sqlite
 
       - name: Commands from CONTRIBUTING.md
@@ -163,7 +163,7 @@ jobs:
       - name: Set up Git LFS models
         uses: ./.github/actions/setup-lfs-models
 
-      - uses: cachix/install-nix-action@bb0495a1086c46893eee56f32fd192dfe4a15bb9 # v32.0.0
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
       - run: bash .github/scripts/load-nix-env.sh ./nix/coverage
 
       - name: Measure coverage
@@ -201,7 +201,7 @@ jobs:
 
       - name: SonarQube Cloud scan
         if: env.RUN_SONAR == 'true'
-        uses: SonarSource/sonarqube-scan-action@59202af334b4ba7b5db01b701b8e79f8b3bef0f4 # v8.5.0
+        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 
@@ -222,7 +222,7 @@ jobs:
       - name: Set up Git LFS models
         uses: ./.github/actions/setup-lfs-models
 
-      - uses: cachix/install-nix-action@bb0495a1086c46893eee56f32fd192dfe4a15bb9 # v32.0.0
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
       - run: bash .github/scripts/load-nix-env.sh ./nix/release
 
       - name: Build the release extension
@@ -339,7 +339,7 @@ jobs:
       - name: Set up Git LFS models
         uses: ./.github/actions/setup-lfs-models
 
-      - uses: cachix/install-nix-action@bb0495a1086c46893eee56f32fd192dfe4a15bb9 # v32.0.0
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
       - run: bash .github/scripts/load-nix-env.sh ./nix/sqlite
 
       - name: Open the release pull request
@@ -372,7 +372,7 @@ jobs:
       - name: Set up Git LFS models
         uses: ./.github/actions/setup-lfs-models
 
-      - uses: cachix/install-nix-action@bb0495a1086c46893eee56f32fd192dfe4a15bb9 # v32.0.0
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
       - run: bash .github/scripts/load-nix-env.sh ./nix/release
 
       - name: Cut the release

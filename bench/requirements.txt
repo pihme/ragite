@@ -135,9 +135,7 @@ jinja2==3.1.6 \
 joblib==1.6.0 \
     --hash=sha256:2ccc96785b12046c08fd6d55839c12857831b54a3c1673ffadd2f04bfc4eda03 \
     --hash=sha256:3dbbf9f6e4b592a2357b854608e980fe6390d131d7a82f011a377ef2ebef7aba
-    # via
-    #   model2vec
-    #   scikit-learn
+    # via scikit-learn
 markdown-it-py==4.2.0 \
     --hash=sha256:04a21681d6fbb623de53f6f364d352309d4094dd4194040a10fd51833e418d49 \
     --hash=sha256:9f7ebbcd14fe59494226453aed97c1070d83f8d24b6fc3a3bcf9a38092641c4a
@@ -299,10 +297,21 @@ mdurl==0.1.2 \
     --hash=sha256:84008a41e51615a49fc9966191ff91509e3c40b939176e643fd50a5c2196b8f8 \
     --hash=sha256:bb413d29f5eea38f31dd4754dd7377d4465116fb207585f97bf925588687c1ba
     # via markdown-it-py
-model2vec==0.10.0 \
-    --hash=sha256:47119ef1f917b4da7a0010bf10c587c923639a6af4ea51cb2d424fc329d09d2f \
-    --hash=sha256:a39c40de4f82c5e0e50c14bbb87a935c1c62094f3f0f0d8fde8e24f4a4f35b16
+model2vec==0.11.0 \
+    --hash=sha256:6d432ef78dc5704f3295d1c67af1b752261fc9101aa51ef446f2f1d7ba1e7bdd \
+    --hash=sha256:71eb656c31c7ca60e59813ab1b81d49e86eafc8b5296a2025ce48ac2384a78cb
     # via -r requirements.in
+model2vec-rs==0.5.1 \
+    --hash=sha256:19cbb19555229d5232cbd246ae11b7c1941def84048bf3871826db73e71cc8c2 \
+    --hash=sha256:34273ad17774ed90baa16c04313a805de5be08621966b45f0eca2a1df4b5b794 \
+    --hash=sha256:4e71f701a1d389d5f7e7c021cd940b97bfc466f4bd64d5e0dd76f4ef81e59ab8 \
+    --hash=sha256:8814f1a9aa24d291b07f4a934b0fa57ddf72376552f1db4e7f61a99923de6cdf \
+    --hash=sha256:92f0c0ee68920847ca51d4b42bd17d2b2637326fbde22947f9b40f50efef1d17 \
+    --hash=sha256:aa394460f15edd38cee31951d56bbf1d226ada2dea7baaaed373e3e9eb46c25a \
+    --hash=sha256:aa89947cd02ec2f6b0ffe60504b3efd2d77e8e32205ebbae846f5da234c77a09 \
+    --hash=sha256:db1ab1a79f06f5e6b0dc024704ab3be656f71bac80a79298ef71458384cd06da \
+    --hash=sha256:e8271caa08343948d3d7459e065e1f2d27dfed664063247057c11604b54058f7
+    # via model2vec
 mpmath==1.3.0 \
     --hash=sha256:7a28eb2a9774d00c7bc92411c19a89209d5da7c4c9a9e227be8330a23a25b91f \
     --hash=sha256:a0b2b9fe80bbcd81a6647ff13108738cfb482d481d826cc0e02f5b35e5c88d2c
@@ -404,6 +413,7 @@ numpy==2.5.5 \
     #   -r requirements.in
     #   datasets
     #   model2vec
+    #   model2vec-rs
     #   pandas
     #   scikit-learn
     #   scipy

@@ -2,5 +2,5 @@
 # Direct dependencies. After a change, regenerate requirements.txt (see bench/README.md).
 datasets==5.*
 numpy
-model2vec==0.11.0
+model2vec==0.12.1
 sentence-transformers==6.*

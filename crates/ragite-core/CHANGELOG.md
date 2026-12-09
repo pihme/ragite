@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.10](https://github.com/pihme/ragite/compare/ragite-core/v1.1.9...ragite-core/v1.1.10) - 2026-12-09
+
+### Fixed
+
+- *(deps)* bump model2vec-rs from 0.5.1 to 0.6.0 ([#198](https://github.com/pihme/ragite/pull/198))
+
 ## [1.1.8](https://github.com/pihme/ragite/compare/ragite-core/v1.1.7...ragite-core/v1.1.8) - 2026-11-25
 
 ### Fixed

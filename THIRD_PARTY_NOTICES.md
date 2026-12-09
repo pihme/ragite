@@ -284,7 +284,7 @@ Where a license expression offers a choice, RAGite takes MIT or Apache-2.0. Thos
 | block-buffer | 0.12.1 | MIT OR Apache-2.0 |
 | bumpalo | 3.20.3 | MIT OR Apache-2.0 |
 | castaway | 0.2.4 | MIT |
-| cc | 1.12.0 | MIT OR Apache-2.0 |
+| cc | 1.13.0 | MIT OR Apache-2.0 |
 | cfg-if | 1.0.5 | MIT OR Apache-2.0 |
 | compact_str | 0.9.1 | MIT |
 | console | 0.15.11 | MIT |
@@ -306,7 +306,7 @@ Where a license expression offers a choice, RAGite takes MIT or Apache-2.0. Thos
 | either | 1.19.0 | MIT OR Apache-2.0 |
 | encode_unicode | 1.0.0 | Apache-2.0 OR MIT |
 | esaxx-rs | 0.1.10 | Apache-2.0 |
-| find-msvc-tools | 0.1.15 | MIT OR Apache-2.0 |
+| find-msvc-tools | 0.1.17 | MIT OR Apache-2.0 |
 | fnv | 1.0.7 | Apache-2.0 / MIT |
 | futures-core | 0.3.34 | MIT OR Apache-2.0 |
 | futures-task | 0.3.34 | MIT OR Apache-2.0 |
@@ -360,7 +360,7 @@ Where a license expression offers a choice, RAGite takes MIT or Apache-2.0. Thos
 | serde_core | 1.0.229 | MIT OR Apache-2.0 |
 | serde_derive | 1.0.229 | MIT OR Apache-2.0 |
 | serde_json | 1.0.154 | MIT OR Apache-2.0 |
-| sha2 | 0.11.1 | MIT OR Apache-2.0 |
+| sha2 | 0.11.3 | MIT OR Apache-2.0 |
 | shlex | 2.0.1 | MIT OR Apache-2.0 |
 | slab | 0.4.12 | MIT |
 | smallvec | 1.16.3 | MIT OR Apache-2.0 |

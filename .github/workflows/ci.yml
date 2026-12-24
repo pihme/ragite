@@ -115,7 +115,12 @@ jobs:
           curl -fsSL --retry 5 --retry-all-errors -o "$dir/sqlite.zip" "$SQLITE_URL"
           if command -v sha256sum >/dev/null; then sum=sha256sum; else sum="shasum -a 256"; fi
           echo "$SQLITE_SHA256  $dir/sqlite.zip" | $sum -c -
-          unzip -q -o "$dir/sqlite.zip" -d "$dir"
+          # unzip is no longer on the Git Bash PATH of the Windows runner image; 7z is preinstalled there (#206).
+          if command -v unzip >/dev/null; then
+            unzip -q -o "$dir/sqlite.zip" -d "$dir"
+          else
+            7z x -y -o"$dir" "$dir/sqlite.zip" >/dev/null
+          fi
           chmod +x "$dir"/sqlite3* || true
           if [ "$RUNNER_OS" = Windows ]; then cygpath -w "$dir" >> "$GITHUB_PATH"; else echo "$dir" >> "$GITHUB_PATH"; fi
 

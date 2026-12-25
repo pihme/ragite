@@ -1,4 +1,8 @@
-//! Thin SQLite loadable extension. Chunking and embedding live in `ragite-core`.
+//! Thin SQLite loadable extension over the shared `ragite` engine.
+//!
+//! Chunking and formatting come from `ragite-chunking`, built-in models from
+//! `ragite-models` (selected by a Cargo feature) and storage, search and SQL
+//! from `ragite`. This crate adds the virtual table and the SQL functions.
 
 mod func;
 mod sql;

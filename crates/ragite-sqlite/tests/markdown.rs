@@ -250,7 +250,7 @@ fn tc_86_tc_148_chunks_stay_in_cut_order() {
 }
 
 #[test]
-fn tc_183_body_is_not_an_fts_hit_for_the_heading() {
+fn tc_183_heading_path_is_part_of_the_fts_index() {
     let rows = ok(
         "CREATE VIRTUAL TABLE docs USING ragite;
          INSERT INTO docs(text, format) VALUES ('# Zephyr' || char(10) || char(10) || 'plain words', 'text/markdown');
@@ -263,7 +263,10 @@ fn tc_183_body_is_not_an_fts_hit_for_the_heading() {
          JOIN docs_chunk_rows c ON c.chunk_id = docs_fts.rowid
          WHERE docs_fts MATCH 'words';",
     );
-    assert_eq!(rows.as_array().unwrap().len(), 2);
+    // The heading path is part of the full-text index (REQ-133), so the body
+    // Chunk under the heading matches the heading word too.
+    assert_eq!(rows.as_array().unwrap().len(), 3);
     assert_eq!(cell(&rows, 0, "chunk"), "# Zephyr");
     assert_eq!(cell(&rows, 1, "chunk"), "plain words");
+    assert_eq!(cell(&rows, 2, "chunk"), "plain words");
 }

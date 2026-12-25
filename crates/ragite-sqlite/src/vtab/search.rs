@@ -9,8 +9,8 @@ use libsqlite3_sys::{
     SQLITE_DONE, SQLITE_NULL, SQLITE_OK, sqlite3, sqlite3_value, sqlite3_value_dup,
     sqlite3_value_free, sqlite3_value_type,
 };
-use ragite_core::{
-    FUSION_DEPTH, FusedChunk, MAX_COSINE_DISTANCE, Role, best_document_scores, order_fused_chunks,
+use ragite::{
+    FUSION_DEPTH, FusedChunk, Role, best_document_scores, order_fused_chunks,
     reciprocal_rank_fusion,
 };
 
@@ -163,10 +163,14 @@ fn search_rows(table: &Table<'_>, query: &str, eqs: &[PushedTerm]) -> Result<Vec
     if query.is_empty() {
         return Ok(Vec::new());
     }
-    let model = super::require_stored_model(table.db, table.schema, table.doc_name)?;
-    let blob = model.embed_blob(query, Role::Query);
+    let descriptor = super::stored_descriptor(table.db, table.schema, table.doc_name)?;
+    let model = super::require_builtin(&descriptor)?;
+    let query_vector = model
+        .embed(query, Role::Query)
+        .map_err(|err| err.message().to_string())?;
+    let blob = embedding_blob(&query_vector);
     let depth = FUSION_DEPTH as i64;
-    let vector = vector_ids(table, &blob, depth, eqs)?;
+    let vector = vector_ids(table, &blob, descriptor.cosine_cutoff(), depth, eqs)?;
     let full_text = fts_ids(table, query, depth, eqs)?;
     let fused = reciprocal_rank_fusion(&vector, &full_text);
     let chunk_ids: Vec<i64> = fused.iter().map(|(id, _)| *id).collect();
@@ -261,9 +265,19 @@ fn in_values(handle: *mut sqlite3_value) -> Result<Vec<HeldValue>, String> {
     Ok(values)
 }
 
+/// Little-endian f32 values, the blob layout sqlite-vec reads.
+fn embedding_blob(values: &[f32]) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(values.len() * 4);
+    for value in values {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    bytes
+}
+
 fn vector_ids(
     table: &Table<'_>,
     blob: &[u8],
+    cutoff: f64,
     depth: i64,
     eqs: &[PushedTerm],
 ) -> Result<Vec<i64>, String> {
@@ -280,11 +294,11 @@ fn vector_ids(
     bind_eqs(&stmt, eqs)?;
     let mut ids = Vec::new();
     while stmt.step()? {
-        // NULL (undefined cosine, such as a zero vector) and NaN are not <= the maximum.
+        // NULL (undefined cosine, such as a zero vector) and NaN are not <= the cutoff.
         let Some(distance) = stmt.column_double(1) else {
             continue;
         };
-        if !(distance <= MAX_COSINE_DISTANCE) {
+        if distance.is_nan() || distance > cutoff {
             continue;
         }
         ids.push(stmt.column_i64(0));

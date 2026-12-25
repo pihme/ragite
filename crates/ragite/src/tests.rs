@@ -16,8 +16,8 @@ use crate::sql::Stmt;
 use crate::{
     CandidateFilter, Chunk, ChunkContext, ChunkInput, Chunker, Connection, Context, Document,
     FUSION_DEPTH, ModelDescriptor, QueryEmbedding, SearchRequest, SqlParam, create_table,
-    delete_document, drop_table, insert_document, open_table, replace_document, search_chunks,
-    search_chunks_with_embedder, search_documents,
+    create_table_in, delete_document, drop_table, drop_table_in, insert_document, open_table,
+    open_table_in, replace_document, search_chunks, search_chunks_with_embedder, search_documents,
 };
 
 /// A host-owned in-memory database, for tests only.
@@ -84,7 +84,7 @@ impl TestDb {
     }
 
     fn table_exists(&self, name: &str) -> bool {
-        crate::sql::table_exists(self.db, name).unwrap()
+        crate::sql::table_exists_in(self.db, None, name).unwrap()
     }
 }
 
@@ -1737,4 +1737,128 @@ fn tc_324_failed_create_table_cleans_up_partial_storage() {
         1,
         "the host index must not be dropped"
     );
+}
+
+#[test]
+fn tc_26_tc_223_rank_terms_are_one_over_sixty_plus_rank() {
+    use crate::reciprocal_rank_fusion;
+
+    let both = reciprocal_rank_fusion(&[10, 20], &[10, 30]);
+    let score = |id: i64| {
+        both.iter()
+            .find(|(chunk, _)| *chunk == id)
+            .map(|(_, score)| *score)
+            .unwrap_or_else(|| panic!("missing chunk {id} in {both:?}"))
+    };
+    assert_eq!(score(10), 2.0 / 61.0);
+    assert_eq!(score(20), 1.0 / 62.0);
+    assert_eq!(score(30), 1.0 / 62.0);
+    assert_eq!(reciprocal_rank_fusion(&[5], &[]), vec![(5, 1.0 / 61.0)]);
+    assert_eq!(reciprocal_rank_fusion(&[], &[8]), vec![(8, 1.0 / 61.0)]);
+}
+
+#[test]
+fn tc_111_tc_224_tc_256_fused_order_and_document_scores() {
+    use crate::{FusedChunk, best_document_scores, order_fused_chunks};
+
+    let mut chunks = vec![
+        FusedChunk {
+            chunk_id: 2,
+            doc_id: 4,
+            score: 1.0 / 61.0,
+        },
+        FusedChunk {
+            chunk_id: 1,
+            doc_id: 4,
+            score: 2.0 / 61.0,
+        },
+        FusedChunk {
+            chunk_id: 9,
+            doc_id: 2,
+            score: 1.0 / 61.0,
+        },
+        FusedChunk {
+            chunk_id: 4,
+            doc_id: 2,
+            score: 1.0 / 61.0,
+        },
+        FusedChunk {
+            chunk_id: 8,
+            doc_id: 1,
+            score: 1.0 / 61.0,
+        },
+    ];
+    order_fused_chunks(&mut chunks);
+    let order: Vec<(i64, i64)> = chunks
+        .iter()
+        .map(|chunk| (chunk.doc_id, chunk.chunk_id))
+        .collect();
+    assert_eq!(order, vec![(4, 1), (1, 8), (2, 4), (2, 9), (4, 2)]);
+    assert_eq!(
+        best_document_scores(&chunks),
+        vec![(4, 2.0 / 61.0), (1, 1.0 / 61.0), (2, 1.0 / 61.0)]
+    );
+}
+
+#[test]
+fn tc_324_a_table_can_live_in_an_attached_schema() {
+    let db = TestDb::open();
+    db.exec("ATTACH ':memory:' AS archive");
+    let conn = db.conn();
+    let table = create_table_in(&conn, Some("archive"), "docs", &descriptor()).unwrap();
+    assert_eq!(table.schema(), Some("archive"));
+    for name in [
+        "docs_documents",
+        "docs_chunk_rows",
+        "docs_vec",
+        "docs_fts",
+        "docs_meta",
+    ] {
+        let attached = format!("archive.{name}");
+        assert!(
+            crate::sql::table_exists_in(db.db, Some("archive"), name).unwrap(),
+            "{attached} is missing"
+        );
+        assert!(
+            !crate::sql::table_exists_in(db.db, None, name).unwrap(),
+            "{name} leaked into main"
+        );
+    }
+    let embedding = [0.25_f32, 0.75];
+    let chunks = [chunk("hello", 0, 5, &embedding)];
+    let doc_id = insert_document(&conn, &table, &doc("a", "hello"), &chunks).unwrap();
+    assert_eq!(doc_id, 1);
+    assert_eq!(
+        db.scalar_i64("SELECT count(*) FROM archive.docs_documents"),
+        1
+    );
+    assert_eq!(db.scalar_i64("SELECT count(*) FROM archive.docs_vec"), 1);
+    assert_eq!(
+        open_table_in(&conn, Some("archive"), "docs")
+            .unwrap()
+            .descriptor(),
+        &descriptor()
+    );
+
+    let hits = search_chunks(
+        &conn,
+        &table,
+        &SearchRequest {
+            query_text: Some("hello"),
+            query_embedding: Some(&query("test-model@rev1", vec![0.25, 0.75])),
+            limit: None,
+            candidate_filter: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].chunk, "hello");
+
+    drop_table_in(&conn, Some("archive"), "docs").unwrap();
+    for name in ["docs_documents", "docs_meta", "docs_vec", "docs_fts"] {
+        assert!(
+            !crate::sql::table_exists_in(db.db, Some("archive"), name).unwrap(),
+            "archive.{name} was left behind"
+        );
+    }
 }

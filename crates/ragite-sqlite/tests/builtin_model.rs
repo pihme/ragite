@@ -1,37 +1,56 @@
-//! Default build: the extension embeds potion-retrieval-32M.
+//! Feature-selected build: the extension embeds `potion-multilingual-128M`.
 
 #[allow(dead_code)]
 mod common;
 
 use std::path::PathBuf;
 
-use common::extension_path;
+use common::{cell, extension_path, ok};
 
-// `hidden_dim` tells the potion-retrieval-32M config (512) from the potion-base-8M
-// fixture (256); both name the same tokenizer.
-const CONFIG_MARKER: &[u8] = b"\"hidden_dim\": 512";
+// The multilingual model's config differs from the other bundled fixtures.
+const CONFIG_MARKER: &[u8] = b"\"hidden_dim\": 256";
 
 #[test]
-fn tc_6_tc_52_default_build_embeds_model2vec_weights() {
+fn tc_6_tc_52_tc_328_selected_feature_embeds_model2vec_weights() {
     let bytes = std::fs::read(extension_path()).expect("extension");
     assert!(
         bytes
             .windows(CONFIG_MARKER.len())
             .any(|window| window == CONFIG_MARKER),
-        "config.json is not embedded in the extension"
+        "the selected model's config.json is not embedded in the extension"
     );
 
-    let src = std::fs::read_to_string(
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../ragite-core/src/model.rs"),
-    )
-    .unwrap();
-    assert!(src.contains("StaticModel::from_bytes"));
-    assert!(src.contains("include_bytes!"));
-    assert!(!src.contains("from_pretrained"));
+    let rows = ok("SELECT name, technical_id FROM ragite_list_models();
+         SELECT ragite_default_model() AS default_id;
+         SELECT length(ragite_embed_model(ragite_default_model(), 'hello', 'passage')) AS n;");
+    assert_eq!(cell(&rows, 0, "name"), "potion-multilingual-128M");
+    assert!(
+        cell(&rows, 0, "technical_id").starts_with("potion-multilingual-128M@"),
+        "{}",
+        cell(&rows, 0, "technical_id")
+    );
+    assert_eq!(cell(&rows, 1, "default_id"), cell(&rows, 0, "technical_id"));
+    assert_eq!(cell(&rows, 2, "n"), (256 * 4).to_string());
 
-    let manifest = std::fs::read_to_string(
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../ragite-core/Cargo.toml"),
+    let manifest =
+        std::fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"))
+            .unwrap();
+    assert!(manifest.contains("default = []"), "{manifest}");
+    assert!(
+        manifest
+            .contains("potion-multilingual-128M = [\"ragite-models/potion-multilingual-128M\"]"),
+        "{manifest}"
+    );
+    assert!(
+        manifest.contains("ragite-models") && !manifest.contains("ragite-core"),
+        "{manifest}"
+    );
+
+    let models = std::fs::read_to_string(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../ragite-models/src/potion_multilingual_128m.rs"),
     )
     .unwrap();
-    assert!(manifest.contains("default = [\"builtin-model\"]"));
+    assert!(models.contains("StaticModel::from_bytes"), "{models}");
+    assert!(!models.contains("from_pretrained"), "{models}");
 }

@@ -24,6 +24,10 @@ fn main() {
         .include(&sqlite)
         .include(&sqlite_vec)
         .define("SQLITE_CORE", None)
+        // A loadable extension also compiles sqlite-vec, through SQLite's
+        // extension API, and needs the standard `sqlite3_vec_init` name. The
+        // host copy gets its own name so one cdylib never has two definitions.
+        .define("sqlite3_vec_init", "ragite_host_sqlite_vec_init")
         .define("SQLITE_VEC_OMIT_FS", None)
         .warnings(false);
     if target_os != "windows" {

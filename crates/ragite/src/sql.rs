@@ -165,11 +165,14 @@ pub fn changes(db: *mut sqlite3) -> i64 {
     unsafe { i64::from(ffi::sqlite3_changes(db)) }
 }
 
-/// True when `name` is a table or view in the connection's `main` schema.
-pub fn table_exists(db: *mut sqlite3, name: &str) -> Result<bool, Error> {
+/// True when `name` is a table or view in `schema`, or in `main` for `None`.
+pub fn table_exists_in(db: *mut sqlite3, schema: Option<&str>, name: &str) -> Result<bool, Error> {
+    let schema = quote_ident(schema.unwrap_or("main"));
     let stmt = Stmt::prepare(
         db,
-        "SELECT 1 FROM main.sqlite_master WHERE name = ?1 AND type IN ('table', 'view')",
+        &format!(
+            "SELECT 1 FROM {schema}.sqlite_master WHERE name = ?1 AND type IN ('table', 'view')"
+        ),
     )?;
     stmt.bind_text(1, name)?;
     stmt.step()

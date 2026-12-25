@@ -599,6 +599,7 @@ name = "ragite"
 version = "0.0.0"
 dependencies = [
  "cc",
+ "libsqlite3-sys",
  "ragite-chunking",
  "ragite-embedding",
  "serde_json",
@@ -641,8 +642,10 @@ version = "1.1.10"
 dependencies = [
  "cc",
  "libsqlite3-sys",
+ "ragite",
  "ragite-chunking",
- "ragite-core",
+ "ragite-embedding",
+ "ragite-models",
  "serde_json",
 ]
 

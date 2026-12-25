@@ -1,44 +1,46 @@
-//! Extension built with `--no-default-features` and no provider model.
+//! Extension built with `--no-default-features`: no built-in model.
 //! `make test` builds that extension and runs the ignored test against it.
 
 #[allow(dead_code)]
 mod common;
 
-use common::{extension_path, sql};
+use common::{err, extension_path, ok};
 
-// Neither the built-in (512) nor the fixture (256) config may be embedded.
-const CONFIG_MARKER: &[u8] = b"\"hidden_dim\": 512";
-const FIXTURE_MARKER: &[u8] = b"\"hidden_dim\": 256";
+// The multilingual model's config marker must not be embedded without the
+// feature (REQ-130, REQ-143).
+const CONFIG_MARKER: &[u8] = b"\"hidden_dim\": 256";
 
 #[test]
-#[ignore = "needs the --no-default-features extension, without a provider model"]
-fn tc_53_no_default_features_omits_the_embedded_file() {
+#[ignore = "needs the --no-default-features extension"]
+fn tc_328_no_default_features_has_no_builtin_model() {
     let bytes = std::fs::read(extension_path()).expect("extension");
     assert!(
         !bytes
             .windows(CONFIG_MARKER.len())
             .any(|window| window == CONFIG_MARKER),
-        "config.json from potion-retrieval-32M is still embedded"
+        "config.json from the built-in model is still embedded"
     );
+
+    let rows = ok("SELECT count(*) AS n FROM ragite_list_models();
+         SELECT count(*) AS n FROM ragite_default_model();
+         SELECT ragite_default_model() IS NULL AS scalar;");
+    assert_eq!(common::cell(&rows, 0, "n"), "0");
+    assert_eq!(common::cell(&rows, 1, "n"), "0");
+    assert_eq!(common::cell(&rows, 2, "scalar"), "1");
+
+    let message = err("CREATE VIRTUAL TABLE docs USING ragite;");
     assert!(
-        !bytes
-            .windows(FIXTURE_MARKER.len())
-            .any(|window| window == FIXTURE_MARKER),
-        "config.json from potion-base-8M is embedded"
+        message.contains("no built-in model"),
+        "CREATE should fail without a model feature: {message}"
     );
-    let out = sql("SELECT ragite_embed_model(
-            'potion-retrieval-32M@6fc8051fab2a1e0ee76689cf08c853792ac285e7',
-            'hello',
-            'passage'
-         );");
+    let message = err("CREATE VIRTUAL TABLE docs USING ragite;
+         INSERT INTO docs(text) VALUES ('hello');");
     assert!(
-        !out.status,
-        "embed succeeded without embedded weights\n{}",
-        out.stdout
+        message.contains("no built-in model") || message.contains("model cannot be loaded"),
+        "{message}"
     );
-    assert!(
-        out.stderr.contains("no built-in model") || out.stderr.contains("cannot be loaded"),
-        "{}",
-        out.stderr
+    let message = err(
+        "SELECT ragite_embed_model('potion-multilingual-128M@73908c3438cf03b6a01bcb9611d62b23d0726f08', 'hello', 'passage');",
     );
+    assert!(message.contains("model cannot be loaded"), "{message}");
 }

@@ -69,8 +69,8 @@ jobs:
       - name: Commands from CONTRIBUTING.md
         run: |
           cargo fetch --locked
-          cargo build --locked -p ragite-sqlite
-          cargo test --locked --workspace
+          cargo build --locked -p ragite-sqlite --features potion-multilingual-128M
+          cargo test --locked --workspace --features potion-multilingual-128M
 
   # sqlite3 comes from a pinned sqlite.org build on both runners (see below).
   parity-platform:
@@ -141,8 +141,8 @@ jobs:
         run: |
           command -v sqlite3
           sqlite3 -version
-          cargo build --locked -p ragite-sqlite
-          cargo test --locked -p ragite-sqlite --test parity
+          cargo build --locked -p ragite-sqlite --features potion-multilingual-128M
+          cargo test --locked -p ragite-sqlite --features potion-multilingual-128M --test parity
 
   # Coverage report only; there is no threshold and it never gates a merge.
   # The same job feeds SonarQube Cloud (coverage plus Clippy findings), so the
@@ -180,9 +180,9 @@ jobs:
           # The license test runs `cargo metadata --offline` (see Makefile).
           cargo fetch --locked
           env -u RAGITE_MODEL_PATH -u RAGITE_MODEL_NAME -u RAGITE_MODEL_REVISION -u RAGITE_QUERY_PREFIX -u RAGITE_PASSAGE_PREFIX \
-            cargo build --locked -p ragite-sqlite
+            cargo build --locked -p ragite-sqlite --features potion-multilingual-128M
           env -u RAGITE_MODEL_PATH -u RAGITE_MODEL_NAME -u RAGITE_MODEL_REVISION -u RAGITE_QUERY_PREFIX -u RAGITE_PASSAGE_PREFIX \
-            cargo test --locked --workspace
+            cargo test --locked --workspace --features potion-multilingual-128M -- --test-threads=2
           cargo llvm-cov report --lcov --output-path lcov.info
           {
             echo '## Rust coverage'
@@ -235,7 +235,7 @@ jobs:
           # The license test runs `cargo metadata --offline`, so fetch every crate first.
           cargo fetch --locked
           start=$(date +%s)
-          env -u RAGITE_MODEL_PATH cargo build --locked -p ragite-sqlite --release
+          env -u RAGITE_MODEL_PATH cargo build --locked -p ragite-sqlite --release --features potion-multilingual-128M
           echo "AFTER_S=$(( $(date +%s) - start ))" >> "$GITHUB_ENV"
           echo "AFTER_B=$(stat -c %s target/release/libragite.so)" >> "$GITHUB_ENV"
 
@@ -245,8 +245,8 @@ jobs:
           nm -D --defined-only "$so" | grep -w sqlite3_ragite_init
           out=$(sqlite3 :memory: ".load ./$so" "SELECT technical_id FROM ragite_default_model();" "SELECT length(ragite_embed_model((SELECT technical_id FROM ragite_default_model()), 'hello', 'passage'));")
           echo "$out"
-          echo "$out" | grep -q 'potion-retrieval-32M@'
-          echo "$out" | grep -qx 2048
+          echo "$out" | grep -q 'potion-multilingual-128M@'
+          echo "$out" | grep -qx 1024
 
       # The published library is built with zig against glibc 2.34 stubs, so it
       # loads on any distribution with glibc 2.34 or newer. Since #94 a plain
@@ -254,7 +254,7 @@ jobs:
       - name: Build the published library against glibc 2.34
         run: |
           env -u RAGITE_MODEL_PATH -u RAGITE_MODEL_NAME -u RAGITE_MODEL_REVISION -u RAGITE_QUERY_PREFIX -u RAGITE_PASSAGE_PREFIX \
-            cargo zigbuild --locked -p ragite-sqlite --release --target x86_64-unknown-linux-gnu.2.34
+            cargo zigbuild --locked -p ragite-sqlite --release --features potion-multilingual-128M --target x86_64-unknown-linux-gnu.2.34
 
       - name: Published library stays on the glibc 2.34 baseline
         run: bash .github/scripts/check-glibc-baseline.sh target/x86_64-unknown-linux-gnu/release/libragite.so 2.34
@@ -266,7 +266,7 @@ jobs:
             ubuntu:22.04@sha256:e0f80c829509ef4df9e76bd8944eb7b8ec25cbb379b112a7f9448b2c77a77c9b bash /smoke.sh /x/libragite.so
 
       - name: Test suite and parity against the release extension
-        run: env -u RAGITE_MODEL_PATH cargo test --locked --workspace --release
+        run: env -u RAGITE_MODEL_PATH cargo test --locked --workspace --release --features potion-multilingual-128M -- --test-threads=2
 
       - name: Summary
         run: |
@@ -400,7 +400,7 @@ jobs:
             exit 0
           fi
           env -u RAGITE_MODEL_PATH -u RAGITE_MODEL_NAME -u RAGITE_MODEL_REVISION -u RAGITE_QUERY_PREFIX -u RAGITE_PASSAGE_PREFIX \
-            cargo zigbuild --locked -p ragite-sqlite --release --target x86_64-unknown-linux-gnu.2.34
+            cargo zigbuild --locked -p ragite-sqlite --release --features potion-multilingual-128M --target x86_64-unknown-linux-gnu.2.34
           so=target/x86_64-unknown-linux-gnu/release/libragite.so
           bash .github/scripts/check-glibc-baseline.sh "$so" 2.34
           gh release upload "$tag" \

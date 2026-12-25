@@ -19,7 +19,7 @@ RAGite is an embeddable retrieval component for retrieval-augmented generation (
 
 ## Quickstart
 
-Download `libragite.so` from the [latest release](https://github.com/pihme/ragite/releases/latest) (Linux x86-64), or build it with `cargo build -p ragite-sqlite --release` (see [CONTRIBUTING.md](CONTRIBUTING.md)). Start `sqlite3` in the directory that holds the file:
+Download `libragite.so` from the [latest release](https://github.com/pihme/ragite/releases/latest) (Linux x86-64), or build it with `cargo build -p ragite-sqlite --release --features potion-multilingual-128M` (see [CONTRIBUTING.md](CONTRIBUTING.md)). Start `sqlite3` in the directory that holds the file:
 
 ```sql
 SELECT load_extension('./libragite');
@@ -38,13 +38,13 @@ This block is run as a test (`crates/ragite-sqlite/tests/readme.rs`), so it stay
 **[User guide](docs/guide.md):** storing documents (formats, chunking, updates, transactions), searching with the hybrid `MATCH`, linking results to your own tables, the embedding functions, and models. Its examples are run in CI as well.
 
 - **Loading.** SQLite looks for the exact name you pass and then for that name plus the platform suffix, so pass a path without the suffix: `load_extension('./libragite')` in SQL, `.load ./libragite` in the `sqlite3` shell. `load_extension('ragite')` does not work: the file is called `libragite.so`, and a bare name is looked up on the library search path, not in the current directory. The file name per platform is `libragite.so` (Linux), `libragite.dylib` (macOS), and `ragite.dll` (Windows, so `load_extension('./ragite')` there). Release binaries are published for Linux only so far. Your SQLite must allow extension loading (in Python: `conn.enable_load_extension(True)`; the macOS system `sqlite3` cannot load extensions, use Homebrew SQLite).
-- **Model.** `model` may be omitted in `CREATE VIRTUAL TABLE`; the table then uses the built-in default Model. In this build that is potion-retrieval-32M, technical id `potion-retrieval-32M@6fc8051fab2a1e0ee76689cf08c853792ac285e7`, as `ragite_default_model()` reports. To pin it, write `USING ragite(model='potion-retrieval-32M@6fc8051fab2a1e0ee76689cf08c853792ac285e7')`.
+- **Model.** `model` may be omitted in `CREATE VIRTUAL TABLE`; the table then uses the build's default built-in Model. The release build enables potion-multilingual-128M, technical id `potion-multilingual-128M@73908c3438cf03b6a01bcb9611d62b23d0726f08`, as `ragite_default_model()` reports. To pin it, write `USING ragite(model='potion-multilingual-128M@73908c3438cf03b6a01bcb9611d62b23d0726f08')`.
 
 ## Goal
 
 - One file, in process, no server: documents, chunks, vectors and full-text index live in the same SQLite database.
 - Write through the document table and search documents or chunks; `INSERT`, `UPDATE`, `DELETE` and `ROLLBACK` keep everything consistent.
-- Runs well on a CPU, with a built-in default embedding model and the option to bring your own.
+- Runs well on a CPU, with built-in embedding models selected at build time and a Rust library for caller-supplied embeddings.
 - Core in Rust, separate from the SQLite layer, so a Rust library stays possible later.
 
 Out of scope: parsing source formats (PDF, Office, ...), answer generation and evaluation. Input is `text/plain`, `text/markdown`, `text/html`, or a DoclingDocument.
@@ -61,7 +61,7 @@ Where those presets live in the code, and how to add a document type, write or c
 
 Version 1.0 delivers the interface above. Releases follow Semantic Versioning: a breaking change to the SQL interface, or one that requires re-indexing, comes only with a new major version. The current release is on the [releases page](https://github.com/pihme/ragite/releases/latest). See [ROADMAP.md](ROADMAP.md) for what version 2.0 will deliver.
 
-The design lives in [SPEC.md](SPEC.md). Version 1 uses potion-retrieval-32M (512 dimensions; the release `libragite.so` is about 135 MB (129 MiB) because the weights are embedded), chunks of at most 512 Unicode scalars split on a word boundary with an overlap of 64, and takes the 50 best full-text chunks and up to 50 vector neighbors, then drops vector neighbors farther than cosine distance 0.8879346251487732.
+The design lives in [SPEC.md](SPEC.md). Version 1 uses potion-multilingual-128M (256 dimensions; the weights are embedded in `libragite.so`), chunks of at most 512 Unicode scalars split on a word boundary with an overlap of 64, and takes the 50 best full-text chunks and up to 50 vector neighbors, then drops vector neighbors farther than the table's recorded cosine cutoff (1.0 for potion-multilingual-128M until calibrated privately).
 
 ## Benchmark
 

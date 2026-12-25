@@ -4,8 +4,19 @@ mod common;
 
 use common::{HELLO_SHA, cell, ok, parse_json, sql};
 
-const DIMENSION: usize = 512;
 const SENTINEL: &str = "SENTINEL_ragite_text_9f3a";
+
+/// The build's built-in dimension, read from the SQL surface rather than a
+/// literal so a different selected model does not edit these tests.
+fn dimension() -> usize {
+    static DIMENSION: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *DIMENSION.get_or_init(|| {
+        let rows = ok("SELECT length(ragite_embed_model(
+               (SELECT technical_id FROM ragite_default_model()), 'hello', 'passage'
+             )) AS n;");
+        cell(&rows, 0, "n").parse::<usize>().unwrap() / 4
+    })
+}
 
 struct ModelId {
     name: String,
@@ -27,7 +38,11 @@ fn other_revision(model: &ModelId) -> String {
 }
 
 fn decode_f32_le(hex_text: &str) -> Vec<f32> {
-    assert_eq!(hex_text.len() % 8, 0, "blob hex is not a whole number of f32s");
+    assert_eq!(
+        hex_text.len() % 8,
+        0,
+        "blob hex is not a whole number of f32s"
+    );
     let mut bytes = Vec::with_capacity(hex_text.len() / 2);
     let chars: Vec<char> = hex_text.chars().collect();
     for pair in chars.chunks(2) {
@@ -42,14 +57,17 @@ fn decode_f32_le(hex_text: &str) -> Vec<f32> {
 
 fn assert_vector(hex_text: &str) {
     let values = decode_f32_le(hex_text);
-    assert_eq!(values.len(), DIMENSION, "no header, one f32 per dimension");
+    assert_eq!(
+        values.len(),
+        dimension(),
+        "no header, one f32 per dimension"
+    );
     assert!(values.iter().all(|value| value.is_finite()), "{hex_text}");
 }
 
 #[test]
 fn tc_125_tc_130_tc_131_tc_216_catalog_before_any_table() {
-    let rows = ok(
-        "SELECT name, technical_id FROM ragite_list_models();
+    let rows = ok("SELECT name, technical_id FROM ragite_list_models();
          SELECT name, technical_id FROM ragite_default_model();
          SELECT ragite_list_models() AS listed, ragite_default_model() AS default_id;
          SELECT length(ragite_embed_model(
@@ -58,21 +76,25 @@ fn tc_125_tc_130_tc_131_tc_216_catalog_before_any_table() {
          CREATE VIRTUAL TABLE docs USING ragite;
          INSERT INTO docs(text) VALUES ('hello');
          SELECT name, technical_id FROM ragite_list_models();
-         SELECT name, technical_id FROM ragite_default_model();",
-    );
+         SELECT name, technical_id FROM ragite_default_model();");
     let name = cell(&rows, 0, "name");
     let technical_id = cell(&rows, 0, "technical_id");
     assert!(!name.is_empty());
-    assert!(technical_id.starts_with(&format!("{name}@")), "{technical_id}");
+    assert!(
+        technical_id.starts_with(&format!("{name}@")),
+        "{technical_id}"
+    );
     assert_eq!(technical_id.len(), name.len() + 1 + 40);
-    assert!(technical_id[name.len() + 1..]
-        .chars()
-        .all(|c| c.is_ascii_hexdigit()));
+    assert!(
+        technical_id[name.len() + 1..]
+            .chars()
+            .all(|c| c.is_ascii_hexdigit())
+    );
     assert_eq!(cell(&rows, 1, "name"), name);
     assert_eq!(cell(&rows, 1, "technical_id"), technical_id);
     assert_eq!(cell(&rows, 2, "listed"), technical_id);
     assert_eq!(cell(&rows, 2, "default_id"), technical_id);
-    assert_eq!(cell(&rows, 3, "n"), (DIMENSION * 4).to_string());
+    assert_eq!(cell(&rows, 3, "n"), (dimension() * 4).to_string());
     assert_eq!(cell(&rows, 4, "name"), name);
     assert_eq!(cell(&rows, 4, "technical_id"), technical_id);
     assert_eq!(cell(&rows, 5, "name"), name);
@@ -90,12 +112,12 @@ fn tc_16_tc_184_tc_194_tc_208_tc_58_model_is_stored_and_stable() {
                 ragite_table_model('nulled') AS nulled,
                 ragite_table_model('chosen') AS chosen,
                 ragite_table_model('chosen') AS again;
-         SELECT technical_id AS shadow FROM chosen_model;
+         SELECT model_id AS stored FROM chosen_meta;
          INSERT INTO chosen(text, source) VALUES ('hello', 'manual');
          SELECT ragite_table_model('chosen') AS after_insert;
          UPDATE chosen SET text = 'hello world', source = 'next' WHERE doc_id = 1;
          SELECT ragite_table_model('chosen') AS after_update;
-         SELECT technical_id AS shadow_after FROM chosen_model;
+         SELECT model_id AS stored_after FROM chosen_meta;
          SELECT count(*) AS model_column FROM pragma_table_info('chosen') WHERE name = 'model';
          CREATE VIRTUAL TABLE temp.scratch USING ragite;
          SELECT ragite_table_model('temp.scratch') AS temp_id,
@@ -107,14 +129,14 @@ fn tc_16_tc_184_tc_194_tc_208_tc_58_model_is_stored_and_stable() {
     assert_eq!(cell(&rows, 0, "nulled"), model.technical_id);
     assert_eq!(cell(&rows, 0, "chosen"), model.technical_id);
     assert_eq!(cell(&rows, 0, "again"), model.technical_id);
-    assert_eq!(cell(&rows, 1, "shadow"), model.technical_id);
+    assert_eq!(cell(&rows, 1, "stored"), model.technical_id);
     assert_eq!(cell(&rows, 2, "after_insert"), model.technical_id);
     assert_eq!(cell(&rows, 3, "after_update"), model.technical_id);
-    assert_eq!(cell(&rows, 4, "shadow_after"), model.technical_id);
+    assert_eq!(cell(&rows, 4, "stored_after"), model.technical_id);
     assert_eq!(cell(&rows, 5, "model_column"), "0");
     assert_eq!(cell(&rows, 6, "temp_id"), model.technical_id);
     assert_eq!(cell(&rows, 6, "unqualified"), model.technical_id);
-    assert_eq!(cell(&rows, 6, "temp_n"), (DIMENSION * 4).to_string());
+    assert_eq!(cell(&rows, 6, "temp_n"), (dimension() * 4).to_string());
 }
 
 #[test]
@@ -143,7 +165,13 @@ fn tc_56_tc_106_tc_121_tc_126_tc_127_tc_128_tc_185_rejected_model_on_create() {
     ));
     assert!(!out.status, "{}", out.stderr);
     let rows = parse_json(&out.stdout);
-    assert_eq!(rows.as_array().unwrap().len(), 8, "{}\n{}", out.stderr, out.stdout);
+    assert_eq!(
+        rows.as_array().unwrap().len(),
+        8,
+        "{}\n{}",
+        out.stderr,
+        out.stdout
+    );
     for index in 0..8 {
         assert_eq!(cell(&rows, index, "n"), "0", "{}", out.stderr);
     }
@@ -157,7 +185,11 @@ fn tc_56_tc_106_tc_121_tc_126_tc_127_tc_128_tc_185_rejected_model_on_create() {
         "argument is not accepted: query_prefix",
         "argument is not accepted: revision",
     ] {
-        assert!(out.stderr.contains(needle), "missing {needle} in {}", out.stderr);
+        assert!(
+            out.stderr.contains(needle),
+            "missing {needle} in {}",
+            out.stderr
+        );
     }
 }
 
@@ -195,15 +227,21 @@ fn tc_36_tc_38_tc_119_tc_120_tc_122_tc_123_tc_199_tc_225_embed_blob() {
     assert_eq!(cell(&rows, 1, "stored"), cell(&rows, 1, "via_model"));
     assert_vector(&cell(&rows, 0, "stored"));
     assert_vector(&cell(&rows, 1, "stored"));
-    assert_eq!(cell(&rows, 2, "spaces"), (DIMENSION * 4).to_string());
-    assert_eq!(cell(&rows, 2, "spaces_model"), (DIMENSION * 4).to_string());
+    assert_eq!(cell(&rows, 2, "spaces"), (dimension() * 4).to_string());
+    assert_eq!(
+        cell(&rows, 2, "spaces_model"),
+        (dimension() * 4).to_string()
+    );
     assert_eq!(cell(&rows, 2, "same_prefix"), "1");
     assert_eq!(cell(&rows, 2, "same_call"), "1");
     assert_eq!(cell(&rows, 2, "same_model"), "1");
     assert_vector(&cell(&rows, 2, "sample"));
     let documents = cell(&rows, 3, "cols");
     let chunks = cell(&rows, 4, "cols");
-    assert!(!documents.to_ascii_lowercase().contains("prefix"), "{documents}");
+    assert!(
+        !documents.to_ascii_lowercase().contains("prefix"),
+        "{documents}"
+    );
     assert!(!chunks.to_ascii_lowercase().contains("prefix"), "{chunks}");
 }
 
@@ -272,8 +310,7 @@ fn tc_37_tc_39_tc_40_tc_57_tc_118_tc_124_tc_157_tc_158_tc_159_tc_196_rejections(
 #[test]
 fn tc_226_generated_column_and_index() {
     let model = model_id();
-    let rows = ok(
-        "CREATE TABLE side(
+    let rows = ok("CREATE TABLE side(
            body TEXT NOT NULL,
            technical_id TEXT AS (ragite_default_model()) STORED,
            vec BLOB AS (ragite_embed_model(ragite_default_model(), body, 'passage')) STORED
@@ -283,19 +320,16 @@ fn tc_226_generated_column_and_index() {
            length(ragite_embed_model(ragite_default_model(), body, 'passage'))
          );
          INSERT INTO side(body) VALUES ('hello');
-         SELECT technical_id, length(vec) AS n, hex(vec) AS vec FROM side;",
-    );
+         SELECT technical_id, length(vec) AS n, hex(vec) AS vec FROM side;");
     assert_eq!(cell(&rows, 0, "technical_id"), model.technical_id);
-    assert_eq!(cell(&rows, 0, "n"), (DIMENSION * 4).to_string());
+    assert_eq!(cell(&rows, 0, "n"), (dimension() * 4).to_string());
     assert_vector(&cell(&rows, 0, "vec"));
-    let direct = sql(
-        "CREATE TABLE bodies(body TEXT NOT NULL);
+    let direct = sql("CREATE TABLE bodies(body TEXT NOT NULL);
          CREATE INDEX bodies_vec ON bodies(
            ragite_embed_model(ragite_default_model(), body, 'passage')
          );
          INSERT INTO bodies(body) VALUES ('hello');
-         SELECT count(*) AS n FROM bodies;",
-    );
+         SELECT count(*) AS n FROM bodies;");
     if direct.status {
         let rows = parse_json(&direct.stdout);
         assert_eq!(cell(&rows, 0, "n"), "1");
@@ -319,7 +353,9 @@ fn tc_59_tc_60_tc_115_tc_116_tc_129_tc_195_unloaded_model() {
          SELECT count(*) AS n FROM docs WHERE docs MATCH '';
          SELECT count(*) AS n FROM docs_chunks WHERE docs_chunks MATCH '';
          SELECT count(*) AS n FROM docs_chunks WHERE docs_chunks MATCH '   ';
-         UPDATE docs_model SET technical_id = '{bad}';
+         DROP TRIGGER docs_meta_immutable_update;
+         DROP TRIGGER docs_meta_immutable_delete;
+         UPDATE docs_meta SET model_id = '{bad}';
          SELECT text, source, format, hash FROM docs;
          SELECT chunk, start, end FROM docs_chunks;
          SELECT ragite_table_model('docs') AS technical_id;
@@ -342,7 +378,11 @@ fn tc_59_tc_60_tc_115_tc_116_tc_129_tc_195_unloaded_model() {
     assert!(!out.status, "expected model-load failures\n{}", out.stderr);
     assert!(!out.stderr.contains(SENTINEL), "{}", out.stderr);
     assert!(!out.stderr.contains("no such column"), "{}", out.stderr);
-    assert!(out.stderr.contains("model cannot be loaded"), "{}", out.stderr);
+    assert!(
+        out.stderr.contains("model cannot be loaded"),
+        "{}",
+        out.stderr
+    );
     assert!(out.stderr.contains(&bad), "{}", out.stderr);
     let rows = parse_json(&out.stdout);
     assert_eq!(
@@ -353,8 +393,18 @@ fn tc_59_tc_60_tc_115_tc_116_tc_129_tc_195_unloaded_model() {
         out.stdout
     );
     assert_eq!(cell(&rows, 1, "n"), "0", "{}", out.stdout);
-    assert_eq!(cell(&rows, 2, "n"), "0", "empty companion MATCH\n{}", out.stdout);
-    assert_eq!(cell(&rows, 3, "n"), "0", "whitespace companion MATCH\n{}", out.stdout);
+    assert_eq!(
+        cell(&rows, 2, "n"),
+        "0",
+        "empty companion MATCH\n{}",
+        out.stdout
+    );
+    assert_eq!(
+        cell(&rows, 3, "n"),
+        "0",
+        "whitespace companion MATCH\n{}",
+        out.stdout
+    );
     assert_eq!(cell(&rows, 4, "text"), "hello");
     assert_eq!(cell(&rows, 4, "source"), "manual");
     assert_eq!(cell(&rows, 4, "format"), "text/plain");
@@ -364,8 +414,18 @@ fn tc_59_tc_60_tc_115_tc_116_tc_129_tc_195_unloaded_model() {
     assert_eq!(cell(&rows, 5, "end"), "5");
     assert_eq!(cell(&rows, 6, "technical_id"), bad);
     assert_eq!(cell(&rows, 7, "source"), "later");
-    assert_eq!(cell(&rows, 8, "n"), "0", "empty MATCH stays empty\n{}", out.stderr);
-    assert_eq!(cell(&rows, 9, "n"), "0", "empty companion MATCH stays empty\n{}", out.stderr);
+    assert_eq!(
+        cell(&rows, 8, "n"),
+        "0",
+        "empty MATCH stays empty\n{}",
+        out.stderr
+    );
+    assert_eq!(
+        cell(&rows, 9, "n"),
+        "0",
+        "empty companion MATCH stays empty\n{}",
+        out.stderr
+    );
     assert_eq!(cell(&rows, 10, "text"), "hello");
     assert_eq!(cell(&rows, 10, "source"), "later");
     assert_eq!(cell(&rows, 11, "n"), "1");
@@ -408,7 +468,7 @@ fn tc_61_copy_assigns_new_document_ids_and_drop_removes_shadows() {
         "docs_chunk_rows",
         "docs_vec",
         "docs_fts",
-        "docs_model",
+        "docs_meta",
     ] {
         assert!(!names.iter().any(|name| name == gone), "{names:?}");
     }
@@ -419,7 +479,7 @@ fn tc_61_copy_assigns_new_document_ids_and_drop_removes_shadows() {
         "copy_chunk_rows",
         "copy_vec",
         "copy_fts",
-        "copy_model",
+        "copy_meta",
     ] {
         assert!(names.iter().any(|name| name == kept), "{names:?}");
     }
@@ -427,17 +487,15 @@ fn tc_61_copy_assigns_new_document_ids_and_drop_removes_shadows() {
 
 #[test]
 fn tc_244_table_name_matches_without_ascii_case() {
-    let rows = ok(
-        "CREATE VIRTUAL TABLE Mixed USING ragite;
+    let rows = ok("CREATE VIRTUAL TABLE Mixed USING ragite;
          INSERT INTO Mixed(text) VALUES ('hello');
          SELECT ragite_table_model('mixed') AS stored,
                 ragite_table_model('MIXED') AS upper_name,
                 (SELECT technical_id FROM ragite_default_model()) AS builtin;
          SELECT length(ragite_embed('mixed', 'hello', 'query')) AS n;
-         SELECT length(ragite_embed('MAIN.Mixed', 'hello', 'passage')) AS n;",
-    );
+         SELECT length(ragite_embed('MAIN.Mixed', 'hello', 'passage')) AS n;");
     assert_eq!(cell(&rows, 0, "stored"), cell(&rows, 0, "builtin"));
     assert_eq!(cell(&rows, 0, "upper_name"), cell(&rows, 0, "builtin"));
-    assert_eq!(cell(&rows, 1, "n"), (DIMENSION * 4).to_string());
-    assert_eq!(cell(&rows, 2, "n"), (DIMENSION * 4).to_string());
+    assert_eq!(cell(&rows, 1, "n"), (dimension() * 4).to_string());
+    assert_eq!(cell(&rows, 2, "n"), (dimension() * 4).to_string());
 }

@@ -595,12 +595,35 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "69cdb34c158ceb288df11e18b4bd39de994f6657d83847bdffdbd7f346754b0f"
 
 [[package]]
+name = "ragite"
+version = "0.0.0"
+dependencies = [
+ "ragite-embedding",
+]
+
+[[package]]
+name = "ragite-chunking"
+version = "0.0.0"
+
+[[package]]
 name = "ragite-core"
 version = "1.1.10"
 dependencies = [
  "model2vec-rs",
  "serde_json",
  "sha2",
+]
+
+[[package]]
+name = "ragite-embedding"
+version = "0.0.0"
+
+[[package]]
+name = "ragite-models"
+version = "0.0.0"
+dependencies = [
+ "ragite-embedding",
+ "serde_json",
 ]
 
 [[package]]

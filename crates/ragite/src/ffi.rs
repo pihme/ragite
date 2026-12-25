@@ -77,6 +77,7 @@ unsafe extern "C" {
         n: c_int,
         destructor: Option<unsafe extern "C" fn(*mut c_void)>,
     ) -> c_int;
+    pub fn sqlite3_bind_parameter_index(stmt: *mut sqlite3_stmt, name: *const c_char) -> c_int;
     pub fn sqlite3_column_type(stmt: *mut sqlite3_stmt, index: c_int) -> c_int;
     pub fn sqlite3_column_int64(stmt: *mut sqlite3_stmt, index: c_int) -> sqlite3_int64;
     pub fn sqlite3_column_double(stmt: *mut sqlite3_stmt, index: c_int) -> c_double;

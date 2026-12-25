@@ -84,6 +84,18 @@ impl Stmt {
         self.check(rc)
     }
 
+    /// The index of a named parameter such as `:name`, or an SQL error when
+    /// the statement has no such parameter.
+    pub fn bind_parameter_index(&self, name: &str) -> Result<c_int, Error> {
+        let c_name = CString::new(name)
+            .map_err(|_| Error::Sql("parameter name contains a nul".to_string()))?;
+        let index = unsafe { ffi::sqlite3_bind_parameter_index(self.raw, c_name.as_ptr()) };
+        if index == 0 {
+            return Err(Error::Sql(format!("parameter not found: {name}")));
+        }
+        Ok(index)
+    }
+
     /// Advance one row. `Ok(true)` is `SQLITE_ROW`, `Ok(false)` is `SQLITE_DONE`.
     pub fn step(&self) -> Result<bool, Error> {
         let rc = unsafe { ffi::sqlite3_step(self.raw) };

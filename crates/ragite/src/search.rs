@@ -17,6 +17,69 @@ pub const FUSION_DEPTH: usize = 50;
 
 const RRF_K: f64 = 60.0;
 
+const PARAM_EMBEDDING: &str = ":__ragite_candidate_embedding_216";
+const PARAM_DEPTH: &str = ":__ragite_candidate_depth_216";
+const PARAM_FTS: &str = ":__ragite_candidate_fts_216";
+
+/// A bound SQL parameter for a caller-supplied candidate filter (REQ-141).
+#[derive(Debug, Clone, PartialEq)]
+pub enum SqlParam<'a> {
+    /// SQL NULL.
+    Null,
+    /// A signed 64-bit integer.
+    Integer(i64),
+    /// A floating-point number.
+    Real(f64),
+    /// A UTF-8 text value.
+    Text(&'a str),
+    /// A binary value.
+    Blob(&'a [u8]),
+}
+
+/// The SQL a caller supplies to name the candidate Document set (REQ-141).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CandidateSql<'a> {
+    /// A query returning `doc_id` values, for example
+    /// `SELECT doc_id FROM items WHERE kind IN (?, ?)`.
+    Query(&'a str),
+    /// A boolean predicate over the Documents table's `doc_id`, for example
+    /// `doc_id IN (SELECT doc_id FROM items WHERE author = ?)`.
+    Predicate(&'a str),
+}
+
+/// A caller-supplied SQL candidate query or predicate with bound parameters.
+///
+/// Ragite applies the candidate set to both the vector and full-text rankings
+/// before the fusion depth cut. It embeds the SQL in those statements and does
+/// not inspect the caller's tables or item fields (REQ-141). Parameters bind
+/// in SQLite parameter-index order: the first entry binds parameter 1, the
+/// second parameter 2, and so on.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CandidateFilter<'a> {
+    /// The query or predicate SQL.
+    pub sql: CandidateSql<'a>,
+    /// Bound parameters, in SQLite parameter-index order.
+    pub params: &'a [SqlParam<'a>],
+}
+
+impl<'a> CandidateFilter<'a> {
+    /// A complete SQL query returning `doc_id` values.
+    pub fn query(sql: &'a str, params: &'a [SqlParam<'a>]) -> Self {
+        Self {
+            sql: CandidateSql::Query(sql),
+            params,
+        }
+    }
+
+    /// A boolean SQL predicate over the Documents table's `doc_id`.
+    pub fn predicate(sql: &'a str, params: &'a [SqlParam<'a>]) -> Self {
+        Self {
+            sql: CandidateSql::Predicate(sql),
+            params,
+        }
+    }
+}
+
 /// A caller-supplied query embedding and the model it belongs to (REQ-137).
 #[derive(Debug, Clone, PartialEq)]
 pub struct QueryEmbedding {
@@ -35,6 +98,8 @@ pub struct SearchRequest<'a> {
     pub query_embedding: Option<&'a QueryEmbedding>,
     /// The maximum number of hits to return. `None` returns every fused row.
     pub limit: Option<usize>,
+    /// A caller-supplied SQL candidate filter applied before ranking (REQ-141).
+    pub candidate_filter: Option<&'a CandidateFilter<'a>>,
 }
 
 /// One chunk-level hit.
@@ -98,9 +163,10 @@ pub fn search_chunks(
     }
 
     crate::vec::ensure(conn.db())?;
-    let vector = vector_ids(conn, table, &embedding.vector, FUSION_DEPTH)?;
+    let candidate = request.candidate_filter;
+    let vector = vector_ids(conn, table, &embedding.vector, FUSION_DEPTH, candidate)?;
     let full_text = match request.query_text {
-        Some(text) => fts_ids(conn, table, text, FUSION_DEPTH)?,
+        Some(text) => fts_ids(conn, table, text, FUSION_DEPTH, candidate)?,
         None => Vec::new(),
     };
     let mut fused = attach_doc_ids(conn, table, reciprocal_rank_fusion(&vector, &full_text))?;
@@ -123,17 +189,23 @@ fn vector_ids(
     table: &Table,
     vector: &[f32],
     depth: usize,
+    candidate: Option<&CandidateFilter<'_>>,
 ) -> Result<Vec<i64>, Error> {
     let vec_table = quote_ident(&table.vec_table());
+    let (prefix, restriction) = candidate_parts(candidate, table);
     let stmt = Stmt::prepare(
         conn.db(),
         &format!(
-            "SELECT rowid, distance FROM {vec_table} \
-             WHERE embedding MATCH ?1 AND k = ?2 ORDER BY distance"
+            "{prefix}SELECT rowid, distance FROM {vec_table} \
+             WHERE embedding MATCH {PARAM_EMBEDDING} AND k = {PARAM_DEPTH}{restriction} \
+             ORDER BY distance"
         ),
     )?;
-    stmt.bind_blob(1, &crate::vec::embedding_blob(vector))?;
-    stmt.bind_i64(2, depth as i64)?;
+    bind_candidate_params(&stmt, candidate)?;
+    let embedding_index = stmt.bind_parameter_index(PARAM_EMBEDDING)?;
+    stmt.bind_blob(embedding_index, &crate::vec::embedding_blob(vector))?;
+    let depth_index = stmt.bind_parameter_index(PARAM_DEPTH)?;
+    stmt.bind_i64(depth_index, depth as i64)?;
     let cutoff = table.descriptor().cosine_cutoff();
     let mut ids = Vec::new();
     while stmt.step()? {
@@ -149,26 +221,90 @@ fn vector_ids(
     Ok(ids)
 }
 
-fn fts_ids(conn: &Connection, table: &Table, text: &str, depth: usize) -> Result<Vec<i64>, Error> {
+fn fts_ids(
+    conn: &Connection,
+    table: &Table,
+    text: &str,
+    depth: usize,
+    candidate: Option<&CandidateFilter<'_>>,
+) -> Result<Vec<i64>, Error> {
     let tokens = ragite_chunking::unicode61::tokens(text);
     if tokens.is_empty() {
         return Ok(Vec::new());
     }
     let fts = quote_ident(&table.fts_table());
+    let (prefix, restriction) = candidate_parts(candidate, table);
     let stmt = Stmt::prepare(
         conn.db(),
         &format!(
-            "SELECT rowid FROM {fts} WHERE {fts} MATCH ?1 \
-             ORDER BY bm25({fts}) LIMIT ?2"
+            "{prefix}SELECT rowid FROM {fts} WHERE {fts} MATCH {PARAM_FTS}{restriction} \
+             ORDER BY bm25({fts}) LIMIT {PARAM_DEPTH}"
         ),
     )?;
-    stmt.bind_text(1, &fts_and(&tokens))?;
-    stmt.bind_i64(2, depth as i64)?;
+    bind_candidate_params(&stmt, candidate)?;
+    let fts_index = stmt.bind_parameter_index(PARAM_FTS)?;
+    stmt.bind_text(fts_index, &fts_and(&tokens))?;
+    let depth_index = stmt.bind_parameter_index(PARAM_DEPTH)?;
+    stmt.bind_i64(depth_index, depth as i64)?;
     let mut ids = Vec::new();
     while stmt.step()? {
         ids.push(stmt.column_i64(0));
     }
     Ok(ids)
+}
+
+/// The CTE prefix and the chunk-id restriction for a candidate filter.
+fn candidate_parts(candidate: Option<&CandidateFilter<'_>>, table: &Table) -> (String, String) {
+    let Some(candidate) = candidate else {
+        return (String::new(), String::new());
+    };
+    let body = match candidate.sql {
+        CandidateSql::Query(sql) => strip_sql_terminator(sql).to_string(),
+        CandidateSql::Predicate(sql) => {
+            let documents = quote_ident(&table.documents_table());
+            format!(
+                "SELECT doc_id FROM {documents} WHERE ({})",
+                strip_sql_terminator(sql)
+            )
+        }
+    };
+    let chunk_rows = quote_ident(&table.chunk_rows_table());
+    let restriction = format!(
+        " AND rowid IN (SELECT c.chunk_id FROM {chunk_rows} c \
+         JOIN candidates cand ON cand.doc_id = c.doc_id)"
+    );
+    (format!("WITH candidates(doc_id) AS ({body}) "), restriction)
+}
+
+fn strip_sql_terminator(sql: &str) -> &str {
+    let mut trimmed = sql.trim();
+    while let Some(rest) = trimmed.strip_suffix(';') {
+        trimmed = rest.trim_end();
+    }
+    trimmed
+}
+
+/// Bind the caller's candidate parameters at indices 1, 2, ... before the
+/// statement's own named parameters, which are looked up by name.
+fn bind_candidate_params(
+    stmt: &Stmt,
+    candidate: Option<&CandidateFilter<'_>>,
+) -> Result<(), Error> {
+    let Some(candidate) = candidate else {
+        return Ok(());
+    };
+    for (offset, param) in candidate.params.iter().enumerate() {
+        let index = i32::try_from(offset + 1)
+            .map_err(|_| Error::Sql("too many candidate parameters".to_string()))?;
+        match param {
+            SqlParam::Null => stmt.bind_null(index)?,
+            SqlParam::Integer(value) => stmt.bind_i64(index, *value)?,
+            SqlParam::Real(value) => stmt.bind_double(index, *value)?,
+            SqlParam::Text(value) => stmt.bind_text(index, value)?,
+            SqlParam::Blob(value) => stmt.bind_blob(index, value)?,
+        }
+    }
+    Ok(())
 }
 
 /// AND of the query's tokens, each quoted so FTS5 sees no syntax (REQ-75).

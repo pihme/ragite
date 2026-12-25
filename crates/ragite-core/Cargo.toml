@@ -12,9 +12,13 @@ default = ["builtin-model"]
 builtin-model = []
 # Compiles the chunk invariant checks used by the fuzz harness.
 # The extension build leaves this off.
-fuzz-invariants = []
+fuzz-invariants = ["ragite-chunking/fuzz-invariants"]
 
 [dependencies]
 model2vec-rs = { version = "0.6.0", default-features = false, features = ["onig"] }
 serde_json = "1"
 sha2 = "0.11"
+ragite-chunking = { path = "../ragite-chunking" }
+
+[dev-dependencies]
+ragite-chunking = { path = "../ragite-chunking", features = ["fuzz-invariants"] }

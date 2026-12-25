@@ -1,27 +1,20 @@
 //! Chunking, embedding, and fusion for ragite. This crate does not link SQLite.
 
-mod chunk;
-mod docling;
 mod fusion;
-mod html;
-mod markdown;
 mod model;
 
 #[cfg(any(test, feature = "fuzz-invariants"))]
-mod invariants;
+mod invariants {
+    pub use ragite_chunking::{check_docling, check_html, check_markdown, check_plain};
+}
 #[cfg(any(test, feature = "fuzz-invariants"))]
 pub use invariants::{check_docling, check_html, check_markdown, check_plain};
 
-pub use chunk::{Chunk, chunk_html, chunk_markdown, chunk_plain};
-pub use docling::chunk_docling;
 pub use fusion::{FusedChunk, best_document_scores, order_fused_chunks, reciprocal_rank_fusion};
 pub use model::{BuiltinModel, Role, builtin_model};
-
-/// Unicode scalars copied onto the next piece when a unit is split.
-pub const OVERLAP: usize = 64;
-
-/// Maximum Unicode scalars in a piece that the length limit is allowed to split.
-pub const CHUNK_LIMIT: usize = 512;
+pub use ragite_chunking::{
+    CHUNK_LIMIT, Chunk, OVERLAP, chunk_docling, chunk_html, chunk_markdown, chunk_plain,
+};
 
 /// Chunks taken from each ranking before fusion.
 pub const FUSION_DEPTH: usize = 50;

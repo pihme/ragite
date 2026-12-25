@@ -240,9 +240,10 @@ fn create_storage(conn: &Connection, table: &Table, created: &mut Created) -> Re
         conn.db(),
         &format!(
             "CREATE TRIGGER {trigger} BEFORE INSERT ON {meta}
-             WHEN (SELECT count(*) FROM {meta}) >= 1
+             WHEN (SELECT count(*) FROM {meta_bare}) >= 1
              BEGIN SELECT RAISE(ABORT, 'table metadata is immutable'); END",
-            trigger = quote_ident(&format!("{}_meta_immutable_insert", table.name())),
+            trigger = table.storage(&format!("{}_meta_immutable_insert", table.name())),
+            meta_bare = quote_ident(&table.meta_table()),
         ),
     )?;
     created.insert_trigger = true;
@@ -321,7 +322,7 @@ fn drop_created(conn: &Connection, table: &Table, created: &Created) {
             conn.db(),
             &format!(
                 "DROP TRIGGER IF EXISTS {}",
-                quote_ident(&format!("{}_meta_immutable_insert", table.name()))
+                table.storage(&format!("{}_meta_immutable_insert", table.name()))
             ),
         );
     }

@@ -608,9 +608,6 @@ dependencies = [
 [[package]]
 name = "ragite-chunking"
 version = "0.0.0"
-dependencies = [
- "serde_json",
-]
 
 [[package]]
 name = "ragite-core"

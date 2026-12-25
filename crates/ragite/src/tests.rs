@@ -14,6 +14,7 @@ use crate::{
     CandidateFilter, Chunk, ChunkContext, ChunkInput, Chunker, Connection, Context, Document,
     FUSION_DEPTH, ModelDescriptor, QueryEmbedding, SearchRequest, SqlParam, create_table,
     delete_document, drop_table, insert_document, open_table, replace_document, search_chunks,
+    search_documents,
 };
 
 /// A host-owned in-memory database, for tests only.
@@ -1206,4 +1207,144 @@ fn tc_297_tc_318_tc_325_title_is_prepended_and_indexed_with_the_chunk() {
     assert_eq!(hits[0].chunk, "body text");
     assert_eq!((hits[0].start, hits[0].end), (0, 9));
     assert_eq!(hits[0].heading_path, r#"["titleonlyword"]"#);
+}
+
+#[test]
+fn tc_304_tc_329_grouped_search_returns_one_hit_per_document_with_best_score_and_passages() {
+    let db = TestDb::open();
+    let conn = db.conn();
+    let table = create_table(&conn, "docs", &descriptor()).unwrap();
+
+    // Four Chunks of one Document, progressively farther from the query.
+    let chunks = [
+        chunk("alpha", 0, 5, &[1.0, 0.0]),
+        chunk("beta", 6, 10, &[1.0, 0.1]),
+        chunk("gamma", 11, 16, &[1.0, 0.2]),
+        chunk("delta", 17, 22, &[1.0, 0.3]),
+    ];
+    let doc1 = insert_document(
+        &conn,
+        &table,
+        &doc("long.txt", "alpha beta gamma delta"),
+        &chunks,
+    )
+    .unwrap();
+    let doc2 = insert_document(
+        &conn,
+        &table,
+        &doc("short.txt", "epsilon"),
+        &[chunk("epsilon", 0, 7, &[0.8, 0.6])],
+    )
+    .unwrap();
+
+    let embedding = query("test-model@rev1", vec![1.0, 0.0]);
+    let request = SearchRequest {
+        query_text: None,
+        query_embedding: Some(&embedding),
+        limit: None,
+        candidate_filter: None,
+    };
+
+    // Chunk-level hits expose every Chunk, ordered by Score then ids.
+    let chunk_hits = search_chunks(&conn, &table, &request).unwrap();
+    assert_eq!(chunk_hits.len(), 5);
+    assert_eq!(chunk_hits[0].doc_id, doc1);
+    assert_eq!(chunk_hits[0].chunk_id, 1);
+    assert_eq!(chunk_hits[0].source, "long.txt");
+    assert_eq!(chunk_hits[0].chunk, "alpha");
+    assert_eq!((chunk_hits[0].start, chunk_hits[0].end), (0, 5));
+    assert_eq!(chunk_hits[0].score, 1.0 / 61.0);
+    assert_eq!(chunk_hits[1].score, 1.0 / 62.0);
+    assert_eq!(chunk_hits[2].score, 1.0 / 63.0);
+    assert_eq!(chunk_hits[3].score, 1.0 / 64.0);
+    assert_eq!(chunk_hits[3].chunk_id, 4);
+
+    // Grouped hits: one per Document, best score, up to three best passages.
+    let documents = search_documents(&conn, &table, &request).unwrap();
+    assert_eq!(documents.len(), 2);
+    assert_eq!(documents[0].doc_id, doc1);
+    assert_eq!(documents[0].score, 1.0 / 61.0);
+    assert_eq!(documents[0].chunk_id, 1);
+    assert_eq!(documents[0].source, "long.txt");
+    assert_eq!(documents[0].passages.len(), 3);
+    assert_eq!(
+        documents[0]
+            .passages
+            .iter()
+            .map(|passage| passage.chunk_id)
+            .collect::<Vec<_>>(),
+        vec![1, 2, 3],
+        "the fourth Chunk is outside the three best passages"
+    );
+    assert_eq!(documents[0].passages[0].score, 1.0 / 61.0);
+    assert_eq!(documents[0].passages[1].score, 1.0 / 62.0);
+    assert_eq!(documents[0].passages[2].score, 1.0 / 63.0);
+    assert_eq!(documents[1].doc_id, doc2);
+    assert_eq!(documents[1].chunk_id, 5);
+    assert_eq!(documents[1].passages.len(), 1);
+
+    // The limit counts Documents, not Chunks.
+    let limited = SearchRequest {
+        query_text: None,
+        query_embedding: Some(&embedding),
+        limit: Some(1),
+        candidate_filter: None,
+    };
+    let documents = search_documents(&conn, &table, &limited).unwrap();
+    assert_eq!(documents.len(), 1);
+    assert_eq!(documents[0].doc_id, doc1);
+    assert_eq!(documents[0].passages.len(), 3);
+}
+
+#[test]
+fn tc_304_tc_329_grouped_search_orders_equal_scores_by_doc_id() {
+    let db = TestDb::open();
+    let conn = db.conn();
+    let table = create_table(&conn, "docs", &descriptor()).unwrap();
+
+    // doc1 matches the full-text ranking only; doc2 matches the vector ranking
+    // only. Both get the same fused Score, so ordering falls back to doc_id.
+    let doc1 = insert_document(
+        &conn,
+        &table,
+        &doc("text.txt", "apple"),
+        &[chunk("apple", 0, 5, &[0.0, 1.0])],
+    )
+    .unwrap();
+    let doc2 = insert_document(
+        &conn,
+        &table,
+        &doc("vector.txt", "banana"),
+        &[chunk("banana", 0, 6, &[1.0, 0.0])],
+    )
+    .unwrap();
+
+    let embedding = query("test-model@rev1", vec![1.0, 0.0]);
+    let request = SearchRequest {
+        query_text: Some("apple"),
+        query_embedding: Some(&embedding),
+        limit: None,
+        candidate_filter: None,
+    };
+
+    let chunk_hits = search_chunks(&conn, &table, &request).unwrap();
+    assert_eq!(chunk_hits.len(), 2);
+    assert_eq!(chunk_hits[0].score, chunk_hits[1].score);
+    assert_eq!(
+        chunk_hits
+            .iter()
+            .map(|hit| (hit.doc_id, hit.chunk_id))
+            .collect::<Vec<_>>(),
+        vec![(doc1, 1), (doc2, 2)]
+    );
+
+    let documents = search_documents(&conn, &table, &request).unwrap();
+    assert_eq!(documents.len(), 2);
+    assert_eq!(documents[0].score, documents[1].score);
+    assert_eq!(
+        documents.iter().map(|hit| hit.doc_id).collect::<Vec<_>>(),
+        vec![doc1, doc2]
+    );
+    assert_eq!(documents[0].passages.len(), 1);
+    assert_eq!(documents[1].passages.len(), 1);
 }

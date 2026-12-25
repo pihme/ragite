@@ -3,8 +3,8 @@
 //! The length limit does not apply to every chunk. Markdown headings, HTML
 //! headings, and HTML comments stay whole (REQ-50, REQ-79).
 
-use crate::split::is_split_whitespace;
 use crate::html::{self, Piece};
+use crate::split::is_split_whitespace;
 use crate::{CHUNK_LIMIT, Chunk, OVERLAP, chunk_docling, chunk_markdown, chunk_plain};
 
 pub fn check_plain(text: &str) -> Result<(), String> {

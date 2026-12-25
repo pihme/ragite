@@ -35,7 +35,13 @@ fn tc_324_meta_descriptor_lives_with_the_ordinary_tables() {
         "256",
         "the selected potion-multilingual-128M model has 256 values"
     );
-    assert_eq!(cell(&rows, 0, "cutoff"), "1.0");
+    // SQLite's REAL rendering of the stored 1.0 is "1" or "1.0" depending
+    // on the connection, so the recorded cutoff is compared numerically.
+    assert_eq!(
+        cell(&rows, 0, "cutoff").parse::<f64>().ok(),
+        Some(1.0),
+        "stored cosine cutoff"
+    );
     for column in ["doc_id", "source", "text", "format", "hash"] {
         assert!(
             cell(&rows, 1, "cols").split(',').any(|name| name == column),

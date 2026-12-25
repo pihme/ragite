@@ -53,7 +53,7 @@ fn tc_325_chunker_returns_chunks_without_the_item_title() {
 }
 
 #[test]
-fn tc_295_tc_110_builtin_cutters_are_public_and_reusable() {
+fn tc_295_builtin_cutters_are_public_and_reusable() {
     let context = |format: &str, text: &str| ChunkContext {
         title: None,
         source: "source".to_string(),
@@ -115,7 +115,7 @@ fn tc_295_tc_110_builtin_cutters_are_public_and_reusable() {
 }
 
 #[test]
-fn tc_133_embedding_text_lists_the_heading_path_then_the_chunk_text() {
+fn tc_318_embedding_text_lists_the_heading_path_then_the_chunk_text() {
     let chunk = Chunk {
         text: "body".to_string(),
         start: 0,

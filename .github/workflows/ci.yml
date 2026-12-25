@@ -40,7 +40,7 @@ jobs:
         with:
           save-cache: "true"
 
-      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
       - run: bash .github/scripts/load-nix-env.sh ./nix/bindings
 
       - name: Test
@@ -63,7 +63,7 @@ jobs:
       - name: Set up Git LFS models
         uses: ./.github/actions/setup-lfs-models
 
-      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
       - run: bash .github/scripts/load-nix-env.sh ./nix/sqlite
 
       - name: Commands from CONTRIBUTING.md
@@ -168,7 +168,7 @@ jobs:
       - name: Set up Git LFS models
         uses: ./.github/actions/setup-lfs-models
 
-      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
       - run: bash .github/scripts/load-nix-env.sh ./nix/coverage
 
       - name: Measure coverage
@@ -227,7 +227,7 @@ jobs:
       - name: Set up Git LFS models
         uses: ./.github/actions/setup-lfs-models
 
-      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
       - run: bash .github/scripts/load-nix-env.sh ./nix/release
 
       - name: Build the release extension
@@ -344,7 +344,7 @@ jobs:
       - name: Set up Git LFS models
         uses: ./.github/actions/setup-lfs-models
 
-      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
       - run: bash .github/scripts/load-nix-env.sh ./nix/sqlite
 
       - name: Open the release pull request
@@ -377,7 +377,7 @@ jobs:
       - name: Set up Git LFS models
         uses: ./.github/actions/setup-lfs-models
 
-      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
       - run: bash .github/scripts/load-nix-env.sh ./nix/release
 
       - name: Cut the release

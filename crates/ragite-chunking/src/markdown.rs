@@ -1,6 +1,7 @@
 //! Markdown subset: ATX headings, blank-line paragraphs, fences, indented code.
 
-use crate::chunk::{Chunk, split_range};
+use crate::Chunk;
+use crate::split::split_range;
 
 struct Line {
     content_end: usize,

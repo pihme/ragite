@@ -4,7 +4,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde_json::Value;
 
-use crate::chunk::{Chunk, split_range};
+use crate::Chunk;
+use crate::split::split_range;
 
 /// Cut a DoclingDocument into Chunks. The error names the failed check.
 pub fn chunk_docling(text: &str) -> Result<Vec<Chunk>, String> {

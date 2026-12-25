@@ -1,6 +1,7 @@
 //! HTML subset cutter for SPEC section 5.4. Not a general HTML parser.
 
-use crate::chunk::{Chunk, split_range};
+use crate::Chunk;
+use crate::split::split_range;
 
 /// One chunk, and whether the length limit leaves it whole.
 /// A heading or a comment is whole. A paragraph or loose text is not.

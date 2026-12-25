@@ -14,5 +14,5 @@ out=$(sqlite3 :memory: ".load $so" \
   "SELECT technical_id FROM ragite_default_model();" \
   "SELECT length(ragite_embed_model((SELECT technical_id FROM ragite_default_model()), 'hello', 'passage'));")
 echo "$out"
-[[ "$out" == *potion-retrieval-32M@* ]] || { echo "default model missing" >&2; exit 1; }
-[[ $'\n'"$out"$'\n' == *$'\n'2048$'\n'* ]] || { echo "embedding length is not 2048" >&2; exit 1; }
+[[ "$out" == *potion-multilingual-128M@* ]] || { echo "default model missing" >&2; exit 1; }
+[[ $'\n'"$out"$'\n' == *$'\n'1024$'\n'* ]] || { echo "embedding length is not 1024" >&2; exit 1; }

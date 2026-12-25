@@ -21,7 +21,7 @@ A contiguous passage cut from one Document. It does not run across a section bou
 _Avoid_: passage, snippet, fragment, hit
 
 **Heading path**:
-The heading titles above a Chunk, from the outermost inward, stored as a JSON array of strings. An empty array when the Document is plain text.
+The titles above a Chunk, from the outermost inward, stored as a JSON array of strings. The item title is the first entry when present; the array is empty when there is no title and no heading.
 _Avoid_: title, breadcrumb
 
 **Score**:
@@ -45,13 +45,23 @@ A named collection of Documents in one database. A database may hold several Tab
 _Avoid_: corpus, index, collection
 
 **Model**:
-The embedding model bound to one Table. It is set when the Table is created and is read-only after that. Omitting it on create selects the build's default Model.
+The embedding model described by a Table's Model descriptor. It is fixed when the Table is created and is read-only after that.
 _Avoid_: weights, engine, backend
+
+**Model descriptor**:
+The model id, dimension and cosine cutoff stored with a Table. The storage engine uses it to validate embeddings; it needs no model code.
+
+**Chunker**:
+A component that cuts a Document's text into Chunks for a Format.
+_Avoid_: splitter, cutter
+
+**Embedder**:
+A component that computes embedding vectors for text using a Model descriptor.
 
 **Technical identifier**:
 The model name joined to the revision of its bundled weights, as `name@revision`. Insert and embed use this identifier.
 _Avoid_: default, alias
 
 **Prefix**:
-A string a Model adds in front of text before embedding. Each Model has a query prefix and a passage prefix, and either may be empty. The strings belong to the Model, not to the stored text.
+A string a built-in Model adds in front of text before embedding when RAGite computes the embedding. Each built-in Model has a query prefix and a passage prefix, and either may be empty. The strings belong to the Model, not to the stored text. Caller-supplied embeddings have no prefix.
 _Avoid_: prompt, instruction, label

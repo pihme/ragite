@@ -2,7 +2,7 @@
 
 Status: version 2 draft. Cases for active requirements are the current set; cases under Outdated requirements remain for history and are not active. Cases carry stable IDs (`TC-n`). Tests cite these IDs, in the test name or a comment. A test may cite more than one case. New cases get the next free number. Removed numbers are not reused.
 
-Each case checks the requirement in its heading. Headings follow [SPEC.md](SPEC.md). Terms are in [GLOSSARY.md](GLOSSARY.md). This file does not add requirements. The case IDs are TC-1 through TC-290.
+Each case checks the requirement in its heading. Headings follow [SPEC.md](SPEC.md). Terms are in [GLOSSARY.md](GLOSSARY.md). This file does not add requirements. The case IDs are TC-1 through TC-329.
 
 ## Conventions
 
@@ -13,8 +13,9 @@ Unless a case says otherwise:
 - The database is a fresh SQLite database, the extension is loaded, and the table is `docs` with companion `docs_chunks`.
 - `start` is inclusive and `end` is exclusive, in Unicode scalar values (Rust `char` indexes). A one-scalar chunk at the beginning has `start` 0 and `end` 1. Where the spec says the chunk text is the exact slice, that text equals the scalars in that half-open range.
 - "Fails" means the SQL statement returns an error. A failed write leaves the stored rows unchanged, except that ids already allocated stay consumed ([REQ-84](SPEC.md)).
-- `L` is the version 1 chunk length limit in Unicode scalars, `N` is the overlap in scalars, `D` is the number of Chunks taken from each ranking before fusion, and `M` is the maximum cosine distance kept on the vector ranking. All four come from SPEC section 8.1. Cases that name them read those recorded values. They do not hard-code a guess. Until section 8.1 records a value, that case is not runnable, and its ID stays reserved.
-- The build's one Model is called the built-in Model below. Its human-readable name and `name@revision` come from `ragite_list_models()`, not from a literal in the test.
+- `L` is the version 1 chunk length limit in Unicode scalars, `N` is the overlap in scalars, `D` is the number of Chunks taken from each ranking before fusion, and `M` is the cosine cutoff in the Table's model descriptor. Cases that name them read those recorded values. They do not hard-code a guess.
+- A built-in Model available in the build is called the built-in Model below. Its human-readable name and `name@revision` come from `ragite_list_models()`, not from a literal in the test.
+- Rust library cases use a host-owned SQLite connection and transaction; extension cases load the extension.
 
 ## REQ-4
 
@@ -476,6 +477,162 @@ Unless a case says otherwise:
 - **TC-288** A database already holds two Documents, `Install the backup` and `café menu`. On a new connection, `PRAGMA query_only=ON` runs before `load_extension`. `SELECT` with no `MATCH` returns both Documents. `MATCH 'install'` and `MATCH 'cafe'` on `docs` and on `docs_chunks` return the same rows, in the same order, with the same Scores, as those statements on a connection that can write. `MATCH '***'` does not fail and returns the same rows as the writable connection.
 - **TC-289** The queries in TC-288, on a connection opened with `mode=ro`.
 - **TC-290** The queries in TC-288, on a connection opened with `immutable=1`.
+
+## REQ-106
+
+- **TC-291** A Rust program uses the host connection to create a Table, store a Document with chunks and embeddings, update it, delete it and search, without loading a SQLite extension.
+
+## REQ-107
+
+- **TC-292** A host table with item fields joins to the Ragite storage tables in the same SQLite file and returns the fields with the Document id and Chunk position.
+
+## REQ-108
+
+- **TC-293** Insert, update and delete preserve stable document ids, assign new chunk ids on rewrite, never reuse deleted ids, and every hit links to its Document and offsets.
+
+## REQ-109
+
+- **TC-294** A Rust host registers a custom chunker for a new MIME type while keeping the built-in cutters; a Document of the custom type and a Document of a built-in type are both stored and searchable.
+
+## REQ-110
+
+- **TC-295** A Rust host calls a built-in cutter through the public `ragite-chunking` API and stores the returned Chunks or wraps them in a custom chunker.
+
+## REQ-111
+
+- **TC-296** A Rust host supplies pre-cut Chunks longer than 512 Unicode scalars and with a different overlap; the boundaries, offsets, heading paths and metadata are stored, returned and searchable unchanged.
+
+## REQ-112
+
+- **TC-297** A search for a word that appears only in an item title finds a body Chunk; the returned chunk text and offsets stay the Chunk's own text and offsets.
+
+## REQ-113
+
+- **TC-298** Markdown, HTML and Docling Documents store and return their heading paths and metadata.
+
+## REQ-114
+
+- **TC-299** A build with the `potion-multilingual-128M` feature embeds and searches text in English, German, Spanish and Portuguese, and the Table reports that model's technical id.
+
+## REQ-115
+
+- **TC-300** A Table with the `potion-multilingual-128M` descriptor applies its recorded cutoff, and changing the model descriptor does not require editing the search logic.
+
+## REQ-116
+
+- **TC-301** Full-text searches in English, German, Spanish and Portuguese match case and diacritic variants and multi-token queries without stemming.
+
+## REQ-117
+
+- **TC-302** Hybrid search returns ranked hits with scores, chunk text, document id, offsets, heading path and metadata, and honours the caller limit without a network or model service.
+
+## REQ-118
+
+- **TC-303** Searches restricted by `sources`, `kinds`, `author`, `container`, `after` and `before` narrow before ranking; `sources`, `kinds`, `author` and `container` use equality or `IN`, and `after`/`before` use inclusive/exclusive ISO-8601 UTC dates.
+
+## REQ-119
+
+- **TC-304** A search returns chunk-level hits with document id, chunk id, offsets and score, and the caller can group several Chunks of one Document into one hit with up to three best passages.
+
+## REQ-120
+
+- **TC-305** Replacing a Document replaces its chunks, vectors and full-text rows in one transaction; deleting removes them; a failed statement or rollback leaves the previous state and no stale chunks.
+
+## REQ-121
+
+- **TC-306** Under WAL, several writers and readers run concurrently: searches see committed results only, no partial Document or corruption appears, and write contention is reported for retry.
+
+## REQ-122
+
+- **TC-307** Inserting `text/plain`, `text/markdown`, `text/html` and Docling JSON, including a Docling document without picture data, stores text only and no binary content.
+
+## REQ-123
+
+- **TC-308** Fixtures from `docling-serve` v1.43.0 (text PDF, scanned PDF, DOCX with headings and table) produce the expected chunks, heading paths, pages and element references; the schema version is recorded and an unknown version warns without failing.
+
+## REQ-124
+
+- **TC-309** Formats and caller-owned fields used by the later Rinnsale are stored and searched without changing the Ragite core.
+
+## REQ-125
+
+- **TC-310** Cargo metadata shows `ragite-chunking`, `ragite-embedding`, `ragite`, `ragite-models` and `ragite-sqlite`; `ragite-core` is absent; the extension exposes the virtual table and the Rust library exposes the Rust API over the shared engine.
+
+## REQ-126
+
+- **TC-311** Rust library calls use the host connection and transaction: Ragite does not open a database or commit/rollback, an error leaves rollback to the caller, host tables join on the same connection, and sqlite-vec is registered on that connection.
+
+## REQ-127
+
+- **TC-312** The four built-in formats are accepted; a registered custom MIME type is accepted and cut by its chunker; the extension rejects the custom type; an unregistered format and a format with parameters fail.
+
+## REQ-128
+
+- **TC-313** Built-in chunkers follow the built-in length, overlap and heading rules; caller-supplied Chunks are not constrained by those rules; a host may either use the registered chunker or supply Chunks directly.
+
+## REQ-129
+
+- **TC-314** Chunk rows expose `chunk`, `doc_id`, `source`, `start`, `end`, `heading_path`, `meta_json` and `score`, with `rowid` as Chunk id; `meta_json` is null or caller-supplied, or the Docling object; caller-supplied offsets are stored.
+
+## REQ-130
+
+- **TC-315** A Table is created with a model descriptor (id, dimension, cosine cutoff) that is immutable; several Tables in one database may have different descriptors; the engine stores and searches caller-supplied embeddings without model code; the extension reports built-in models available in the build and `ragite_table_model()` returns the stored model id.
+
+## REQ-131
+
+- **TC-316** Built-in embeddings use the model's query/passage prefixes; caller-supplied embeddings are stored as given with no prefix; a model descriptor carries no prefixes; `ragite_embed` and `ragite_embed_model` fail for a Table whose model descriptor has no built-in model code.
+
+## REQ-132
+
+- **TC-317** Vector search uses the Table's model-descriptor cosine cutoff instead of the section 8.1 value; the cutoff is fixed at Table creation and cannot be passed to a search or `MATCH`.
+
+## REQ-133
+
+- **TC-318** Title-only words find body Chunks; the returned chunk text is unchanged; `heading_path` starts with the item title; query text has no title; `meta_json` is not indexed; `ragite_embed` does not add title context.
+
+## REQ-134
+
+- **TC-319** A Docling `version` is recorded and an unknown version warns without failing; a Docling Chunk's heading path is the item title (when present) followed by Docling section titles.
+
+## REQ-135
+
+- **TC-320** The Rust search accepts the six filters and narrows before ranking; `sources`, `kinds`, `author` and `container` use equality or `IN`; `after` is inclusive and `before` exclusive ISO-8601 UTC; the extension keeps its SQL predicate rules.
+
+## REQ-136
+
+- **TC-321** A Rust host prepares chunks, computes embeddings outside SQLite, then stores the Document, chunks, embeddings and model descriptor in the host transaction; mismatched model id or dimension fails; store makes no network call; extension `INSERT`/`UPDATE` keeps built-in behavior.
+
+## REQ-137
+
+- **TC-322** Rust search takes optional `query_text` and optional `query_embedding` (model id + vector); mismatched model id fails; a caller-supplied-model Table requires an embedding; a built-in-model Table computes one from text; vector-only search works; neither text nor embedding fails.
+
+## REQ-138
+
+- **TC-323** The extension accepts only built-in chunkers and built-in models selected by features and rejects custom Rust chunkers and caller-supplied embeddings; the Rust library accepts them.
+
+## REQ-139
+
+- **TC-324** The Rust library uses the ordinary storage tables through the host connection while the extension exposes the virtual table on top; each Table has a `<name>_meta` table with its model descriptor, created with the Table and removed with it.
+
+## REQ-140
+
+- **TC-325** `ragite-chunking` exposes `Chunk`, `ChunkContext` and `Chunker`; the format registry lives in a host-created `ragite` context object and not in the database; the engine prepends the item title as the outermost heading path while the chunker returns paths without it.
+
+## REQ-141
+
+- **TC-326** Rust search accepts a caller SQL candidate query or predicate with bound parameters returning `doc_id` and uses that candidate set for both rankings before the depth cut; Ragite does not know the caller's item fields.
+
+## REQ-142
+
+- **TC-327** `ragite-embedding` contains the embedder trait, role and model descriptor types; `ragite` and `ragite-models` depend on it and not on each other.
+
+## REQ-143
+
+- **TC-328** `cargo metadata` shows `ragite-sqlite` has no default built-in model feature; the release/CI build enables a model feature explicitly.
+
+## REQ-144
+
+- **TC-329** Rust search exposes chunk-level hits (`doc_id`, `chunk_id`, `score`, `source`, text, `start`, `end`, `heading_path`, `meta_json`) and grouped document-level hits by `doc_id` with best score and best passages; both order by score, then `doc_id`, then `chunk_id`.
 
 ## Outdated requirements
 

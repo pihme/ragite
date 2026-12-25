@@ -28,7 +28,7 @@ pub struct QueryEmbedding {
     pub vector: Vec<f32>,
 }
 
-/// The input to a chunk-level search.
+/// The input to a chunk-level or grouped document-level search.
 #[derive(Debug, Clone, Copy)]
 pub struct SearchRequest<'a> {
     /// The query text, full-text searched without a prefix.

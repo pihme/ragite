@@ -111,6 +111,7 @@ fn chunk<'a>(text: &'a str, start: usize, end: usize, embedding: &'a [f32]) -> C
         end,
         heading_path: &[],
         meta_json: None,
+        model_id: "test-model@rev1",
         embedding,
     }
 }
@@ -191,6 +192,40 @@ fn tc_321_store_rejects_an_embedding_of_the_wrong_dimension() {
 }
 
 #[test]
+fn tc_321_store_rejects_an_embedding_from_another_model() {
+    let db = TestDb::open();
+    let conn = db.conn();
+    let table = create_table(&conn, "docs", &descriptor()).unwrap();
+    let wrong = [ChunkInput {
+        text: "hello",
+        start: 0,
+        end: 5,
+        heading_path: &[],
+        meta_json: None,
+        model_id: "other-model@rev2",
+        embedding: &[1.0, 0.0],
+    }];
+    let expected = Error::ModelMismatch {
+        expected: "test-model@rev1".to_string(),
+        got: "other-model@rev2".to_string(),
+    };
+    let err = insert_document(&conn, &table, &doc("a", "hello"), &wrong).unwrap_err();
+    assert_eq!(err, expected);
+    assert_eq!(db.scalar_i64("SELECT count(*) FROM docs_documents"), 0);
+    assert_eq!(db.scalar_i64("SELECT count(*) FROM docs_chunk_rows"), 0);
+
+    let original = [chunk("hello", 0, 5, &[1.0, 0.0])];
+    let doc_id = insert_document(&conn, &table, &doc("a", "hello"), &original).unwrap();
+    let err = replace_document(&conn, &table, doc_id, &doc("a", "changed"), &wrong).unwrap_err();
+    assert_eq!(err, expected);
+    assert_eq!(
+        db.scalar_text("SELECT text FROM docs_documents WHERE doc_id = 1"),
+        Some("hello".to_string())
+    );
+    assert_eq!(db.chunk_positions("docs"), vec![(1, doc_id, 0, 5)]);
+}
+
+#[test]
 fn tc_314_store_keeps_caller_offsets_and_metadata() {
     let db = TestDb::open();
     let conn = db.conn();
@@ -203,6 +238,7 @@ fn tc_314_store_keeps_caller_offsets_and_metadata() {
             end: 18,
             heading_path: &path,
             meta_json: Some(r#"{"page":3}"#),
+            model_id: "test-model@rev1",
             embedding: &[1.0, 0.0],
         },
         chunk("more", 20, 24, &[0.0, 1.0]),
@@ -311,6 +347,61 @@ fn tc_305_replace_and_delete_are_atomic_and_ids_are_stable() {
         second > doc_id,
         "a deleted doc_id is not reused: {second} > {doc_id}"
     );
+}
+
+#[test]
+fn tc_305_host_rollback_of_a_stored_document_leaves_no_rows() {
+    let db = TestDb::open();
+    let conn = db.conn();
+    let table = create_table(&conn, "docs", &descriptor()).unwrap();
+    db.exec("BEGIN");
+    let chunks = [
+        chunk("alpha", 0, 5, &[1.0, 0.0]),
+        chunk("beta", 6, 10, &[0.0, 1.0]),
+    ];
+    insert_document(&conn, &table, &doc("a", "alpha beta"), &chunks).unwrap();
+    assert_eq!(db.scalar_i64("SELECT count(*) FROM docs_documents"), 1);
+    db.exec("ROLLBACK");
+    assert_eq!(db.scalar_i64("SELECT count(*) FROM docs_documents"), 0);
+    assert_eq!(db.scalar_i64("SELECT count(*) FROM docs_chunk_rows"), 0);
+    assert_eq!(db.scalar_i64("SELECT count(*) FROM docs_vec"), 0);
+    assert_eq!(db.scalar_i64("SELECT count(*) FROM docs_fts"), 0);
+}
+
+#[test]
+fn tc_311_failed_replace_leaves_rollback_to_the_host_and_previous_content_intact() {
+    let db = TestDb::open();
+    let conn = db.conn();
+    let table = create_table(&conn, "docs", &descriptor()).unwrap();
+    let original = [chunk("alpha", 0, 5, &[1.0, 0.0])];
+    let doc_id = insert_document(&conn, &table, &doc("a", "alpha"), &original).unwrap();
+    db.exec(
+        "CREATE TRIGGER reject_boom BEFORE INSERT ON docs_chunk_rows \
+         WHEN NEW.text = 'boom' \
+         BEGIN SELECT RAISE(ABORT, 'boom rejected'); END",
+    );
+
+    db.exec("BEGIN");
+    let replacement = [chunk("boom", 0, 4, &[0.0, 1.0])];
+    let err = replace_document(&conn, &table, doc_id, &doc("a", "boom"), &replacement).unwrap_err();
+    assert!(matches!(err, Error::Sql(_)), "{err:?}");
+    // Ragite did not roll back on its own: the partial replace is still in
+    // the host's open transaction until the host rolls back.
+    assert_eq!(
+        db.scalar_text("SELECT text FROM docs_documents WHERE doc_id = 1"),
+        Some("boom".to_string())
+    );
+    assert_eq!(db.scalar_i64("SELECT count(*) FROM docs_chunk_rows"), 0);
+    db.exec("ROLLBACK");
+
+    // The host rollback restores the previous Document and its storage intact.
+    assert_eq!(
+        db.scalar_text("SELECT text FROM docs_documents WHERE doc_id = 1"),
+        Some("alpha".to_string())
+    );
+    assert_eq!(db.chunk_positions("docs"), vec![(1, doc_id, 0, 5)]);
+    assert_eq!(db.scalar_i64("SELECT count(*) FROM docs_vec"), 1);
+    assert_eq!(db.scalar_i64("SELECT count(*) FROM docs_fts"), 1);
 }
 
 #[test]
@@ -467,4 +558,78 @@ fn tc_324_drop_table_removes_metadata_and_storage() {
         open_table(&conn, "docs"),
         Err(Error::TableMissing(_))
     ));
+}
+
+#[test]
+fn tc_324_failed_create_table_cleans_up_partial_storage() {
+    let db = TestDb::open();
+    let conn = db.conn();
+    db.exec("CREATE TABLE host_items(id INTEGER PRIMARY KEY)");
+    db.exec(
+        "CREATE TRIGGER docs_meta_immutable_update AFTER INSERT ON host_items \
+         BEGIN SELECT 1; END",
+    );
+
+    // Fail while creating the metadata triggers, after the tables and the
+    // metadata row exist.
+    assert!(create_table(&conn, "docs", &descriptor()).is_err());
+    for name in [
+        "docs_documents",
+        "docs_chunk_rows",
+        "docs_vec",
+        "docs_fts",
+        "docs_meta",
+    ] {
+        assert!(!db.table_exists(name), "{name} was left behind");
+    }
+    assert_eq!(
+        db.scalar_i64(
+            "SELECT count(*) FROM main.sqlite_master \
+             WHERE type = 'trigger' AND name = 'docs_meta_immutable_update'"
+        ),
+        1,
+        "a pre-existing trigger with the same name must not be dropped"
+    );
+    assert!(matches!(
+        open_table(&conn, "docs"),
+        Err(Error::TableMissing(_))
+    ));
+
+    // Fail on the final step (the FTS table name collides with an index),
+    // after the vec table has been created.
+    db.exec("DROP TRIGGER docs_meta_immutable_update");
+    db.exec("CREATE INDEX docs_fts ON host_items(id)");
+    assert!(create_table(&conn, "docs", &descriptor()).is_err());
+    for name in [
+        "docs_documents",
+        "docs_chunk_rows",
+        "docs_vec",
+        "docs_fts",
+        "docs_meta",
+    ] {
+        assert!(!db.table_exists(name), "{name} was left behind");
+    }
+    assert_eq!(
+        db.scalar_i64(
+            "SELECT count(*) FROM main.sqlite_master \
+             WHERE type = 'table' AND substr(name, 1, 5) = 'docs_'"
+        ),
+        0,
+        "storage or vec shadow tables were left behind"
+    );
+    assert_eq!(
+        db.scalar_i64(
+            "SELECT count(*) FROM main.sqlite_master \
+             WHERE type = 'trigger' AND substr(name, 1, 20) = 'docs_meta_immutable'"
+        ),
+        0,
+        "triggers created by the failed call were left behind"
+    );
+    assert_eq!(
+        db.scalar_i64(
+            "SELECT count(*) FROM main.sqlite_master WHERE type = 'index' AND name = 'docs_fts'"
+        ),
+        1,
+        "the host index must not be dropped"
+    );
 }

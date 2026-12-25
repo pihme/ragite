@@ -21,6 +21,7 @@
 //!     end: 5,
 //!     heading_path: &[],
 //!     meta_json: None,
+//!     model_id: "my-model@rev",
 //!     embedding: &[0.1, 0.2, 0.3],
 //! }];
 //! let document = Document { source: "a.txt", text: "hello", format: "text/plain" };

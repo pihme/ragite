@@ -11,10 +11,9 @@ use crate::error::Error;
 use crate::ffi::{self, SQLITE_OK, sqlite3};
 use crate::sql::Stmt;
 use crate::{
-    CandidateFilter, Chunk, ChunkContext, ChunkInput, Chunker, Connection, Context, Document,
-    FUSION_DEPTH, ModelDescriptor, QueryEmbedding, SearchRequest, SqlParam, create_table,
-    delete_document, drop_table, insert_document, open_table, replace_document, search_chunks,
-    search_documents,
+    Chunk, ChunkContext, ChunkInput, Chunker, Connection, Context, Document, ModelDescriptor,
+    QueryEmbedding, SearchRequest, create_table, delete_document, drop_table, insert_document,
+    open_table, replace_document, search_chunks, search_documents,
 };
 
 /// A host-owned in-memory database, for tests only.
@@ -171,9 +170,33 @@ fn tc_315_table_descriptor_is_immutable() {
     let db = TestDb::open();
     let conn = db.conn();
     create_table(&conn, "docs", &descriptor()).unwrap();
+    assert!(
+        db.try_exec(
+            "INSERT INTO docs_meta (model_id, dimension, cosine_cutoff) VALUES ('other', 9, 0.5)"
+        )
+        .is_err()
+    );
     assert!(db.try_exec("UPDATE docs_meta SET dimension = 9").is_err());
     assert!(db.try_exec("DELETE FROM docs_meta").is_err());
+    assert_eq!(db.scalar_i64("SELECT count(*) FROM docs_meta"), 1);
     assert_eq!(db.scalar_i64("SELECT dimension FROM docs_meta"), 2);
+}
+
+#[test]
+fn tc_315_create_table_rejects_an_invalid_cutoff() {
+    let db = TestDb::open();
+    let conn = db.conn();
+    for cutoff in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -0.1, 2.1] {
+        let invalid = ModelDescriptor::new("test-model@rev1", 2, cutoff);
+        let err = create_table(&conn, "docs", &invalid).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("cosine cutoff must be finite and between 0 and 2"),
+            "{cutoff}: {err}"
+        );
+        assert!(!db.table_exists("docs_documents"));
+        assert!(!db.table_exists("docs_meta"));
+    }
 }
 
 #[test]
@@ -416,7 +439,6 @@ fn tc_322_search_inputs_are_validated() {
         query_text: None,
         query_embedding: None,
         limit: None,
-        candidate_filter: None,
     };
     assert_eq!(
         search_chunks(&conn, &table, &no_query).unwrap_err(),
@@ -427,7 +449,6 @@ fn tc_322_search_inputs_are_validated() {
         query_text: Some("apple"),
         query_embedding: None,
         limit: None,
-        candidate_filter: None,
     };
     assert_eq!(
         search_chunks(&conn, &table, &text_only).unwrap_err(),
@@ -439,7 +460,6 @@ fn tc_322_search_inputs_are_validated() {
         query_text: None,
         query_embedding: Some(&wrong_model),
         limit: None,
-        candidate_filter: None,
     };
     assert!(matches!(
         search_chunks(&conn, &table, &request).unwrap_err(),
@@ -451,7 +471,6 @@ fn tc_322_search_inputs_are_validated() {
         query_text: None,
         query_embedding: Some(&wrong_dimension),
         limit: None,
-        candidate_filter: None,
     };
     assert!(matches!(
         search_chunks(&conn, &table, &request).unwrap_err(),
@@ -481,7 +500,6 @@ fn tc_302_tc_317_tc_129_hybrid_search_orders_limits_and_applies_cutoff() {
         query_text: Some("apple"),
         query_embedding: Some(&embedding),
         limit: None,
-        candidate_filter: None,
     };
     let hits = search_chunks(&conn, &table, &request).unwrap();
     assert_eq!(hits.len(), 2, "c3 is farther than the cutoff");
@@ -504,7 +522,6 @@ fn tc_302_tc_317_tc_129_hybrid_search_orders_limits_and_applies_cutoff() {
         query_text: Some("apple"),
         query_embedding: Some(&embedding),
         limit: Some(1),
-        candidate_filter: None,
     };
     let hits = search_chunks(&conn, &table, &limited).unwrap();
     assert_eq!(hits.len(), 1);
@@ -541,373 +558,10 @@ fn tc_322_vector_only_search_is_allowed() {
         query_text: None,
         query_embedding: Some(&embedding),
         limit: None,
-        candidate_filter: None,
     };
     let hits = search_chunks(&conn, &table, &request).unwrap();
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].score, 1.0 / 61.0);
-}
-
-#[test]
-fn tc_326_candidate_query_restricts_search() {
-    let db = TestDb::open();
-    let conn = db.conn();
-    let table = create_table(&conn, "docs", &descriptor()).unwrap();
-    for (source, text, embedding) in [
-        ("keep", "apple", [1.0f32, 0.0]),
-        ("drop", "apple", [1.0, 0.0]),
-        ("other", "banana", [0.0, 1.0]),
-    ] {
-        insert_document(
-            &conn,
-            &table,
-            &doc(source, text),
-            &[chunk(text, 0, text.len(), &embedding)],
-        )
-        .unwrap();
-    }
-    db.exec("CREATE TABLE items(doc_id INTEGER PRIMARY KEY, source TEXT NOT NULL)");
-    db.exec("INSERT INTO items(doc_id, source) VALUES (1, 'keep'), (2, 'drop'), (3, 'other')");
-
-    let embedding = query("test-model@rev1", vec![1.0, 0.0]);
-    let params = [SqlParam::Text("keep")];
-    let filter = CandidateFilter::query("SELECT doc_id FROM items WHERE source = ?1", &params);
-    let request = SearchRequest {
-        query_text: Some("apple"),
-        query_embedding: Some(&embedding),
-        limit: None,
-        candidate_filter: Some(&filter),
-    };
-    let hits = search_chunks(&conn, &table, &request).unwrap();
-    assert_eq!(hits.len(), 1);
-    assert_eq!(hits[0].doc_id, 1);
-    assert_eq!(hits[0].source, "keep");
-    assert_eq!(hits[0].score, 2.0 / 61.0);
-}
-
-#[test]
-fn tc_303_tc_320_six_hausteich_filters_narrow_candidates_before_ranking() {
-    let db = TestDb::open();
-    let conn = db.conn();
-    let table = create_table(&conn, "docs", &descriptor()).unwrap();
-    let text = "needle";
-    let embedding = [1.0f32, 0.0];
-    let mut doc_ids = Vec::new();
-    for _ in 0..4 {
-        let doc_id = insert_document(
-            &conn,
-            &table,
-            &doc("s", text),
-            &[chunk(text, 0, text.len(), &embedding)],
-        )
-        .unwrap();
-        doc_ids.push(doc_id);
-    }
-    db.exec(
-        "CREATE TABLE hausteich_items(
-            item_id INTEGER PRIMARY KEY,
-            doc_id INTEGER NOT NULL,
-            source TEXT NOT NULL,
-            kind TEXT NOT NULL,
-            author TEXT NOT NULL,
-            container TEXT NOT NULL,
-            published_at TEXT NOT NULL
-        )",
-    );
-    let rows = [
-        (
-            doc_ids[0],
-            "wiki",
-            "article",
-            "ada",
-            "folder-a",
-            "2026-01-01T00:00:00Z",
-        ),
-        (
-            doc_ids[1],
-            "mail",
-            "note",
-            "ada",
-            "folder-b",
-            "2026-01-02T00:00:00Z",
-        ),
-        (
-            doc_ids[2],
-            "wiki",
-            "note",
-            "grace",
-            "folder-a",
-            "2026-01-03T00:00:00Z",
-        ),
-        (
-            doc_ids[3],
-            "chat",
-            "message",
-            "linus",
-            "folder-c",
-            "2026-01-04T00:00:00Z",
-        ),
-    ];
-    for (doc_id, source, kind, author, container, published_at) in rows {
-        db.exec(&format!(
-            "INSERT INTO hausteich_items(doc_id, source, kind, author, container, published_at) \
-             VALUES ({doc_id}, '{source}', '{kind}', '{author}', '{container}', '{published_at}')"
-        ));
-    }
-
-    let query_embedding = query("test-model@rev1", vec![1.0, 0.0]);
-    let search = |filter: &CandidateFilter<'_>| -> Vec<i64> {
-        let request = SearchRequest {
-            query_text: Some("needle"),
-            query_embedding: Some(&query_embedding),
-            limit: None,
-            candidate_filter: Some(filter),
-        };
-        let mut found: Vec<i64> = search_chunks(&conn, &table, &request)
-            .unwrap()
-            .into_iter()
-            .map(|hit| hit.doc_id)
-            .collect();
-        found.sort_unstable();
-        found
-    };
-
-    let params = [SqlParam::Text("wiki"), SqlParam::Text("chat")];
-    let filter = CandidateFilter::query(
-        "SELECT doc_id FROM hausteich_items WHERE source IN (?1, ?2);",
-        &params,
-    );
-    assert_eq!(
-        search(&filter),
-        vec![doc_ids[0], doc_ids[2], doc_ids[3]],
-        "sources"
-    );
-
-    let params = [SqlParam::Text("note")];
-    let filter = CandidateFilter::predicate(
-        "doc_id IN (SELECT doc_id FROM hausteich_items WHERE kind = :kind)",
-        &params,
-    );
-    assert_eq!(search(&filter), vec![doc_ids[1], doc_ids[2]], "kinds");
-
-    let params = [SqlParam::Text("ada")];
-    let filter = CandidateFilter::query(
-        "SELECT doc_id FROM hausteich_items WHERE author = ?",
-        &params,
-    );
-    assert_eq!(search(&filter), vec![doc_ids[0], doc_ids[1]], "author");
-
-    let params = [SqlParam::Text("folder-a"), SqlParam::Text("folder-c")];
-    let filter = CandidateFilter::query(
-        "SELECT doc_id FROM hausteich_items WHERE container IN (?, ?)",
-        &params,
-    );
-    assert_eq!(
-        search(&filter),
-        vec![doc_ids[0], doc_ids[2], doc_ids[3]],
-        "container"
-    );
-
-    let params = [SqlParam::Text("2026-01-03T00:00:00Z")];
-    let filter = CandidateFilter::query(
-        "SELECT doc_id FROM hausteich_items WHERE published_at >= ?1",
-        &params,
-    );
-    assert_eq!(
-        search(&filter),
-        vec![doc_ids[2], doc_ids[3]],
-        "after is inclusive"
-    );
-
-    let params = [SqlParam::Text("2026-01-03T00:00:00Z")];
-    let filter = CandidateFilter::query(
-        "SELECT doc_id FROM hausteich_items WHERE published_at < ?1",
-        &params,
-    );
-    assert_eq!(
-        search(&filter),
-        vec![doc_ids[0], doc_ids[1]],
-        "before is exclusive"
-    );
-}
-
-#[test]
-fn tc_326_vector_ranking_is_restricted_before_the_depth_cut() {
-    let db = TestDb::open();
-    let conn = db.conn();
-    let wide = ModelDescriptor::new("test-model@rev1", 2, 2.5);
-    let table = create_table(&conn, "docs", &wide).unwrap();
-    db.exec("CREATE TABLE items(doc_id INTEGER PRIMARY KEY, source TEXT NOT NULL)");
-    let count = FUSION_DEPTH + 5;
-    let mut last_doc_id = 0;
-    for index in 0..count {
-        let text = format!("filler {index}");
-        let is_candidate = index + 1 == count;
-        let vector = if is_candidate {
-            [-1.0f32, 0.0]
-        } else {
-            [1.0, 0.0]
-        };
-        let doc_id = insert_document(
-            &conn,
-            &table,
-            &doc("s", &text),
-            &[chunk(&text, 0, text.len(), &vector)],
-        )
-        .unwrap();
-        db.exec(&format!(
-            "INSERT INTO items(doc_id, source) VALUES ({doc_id}, 'item')"
-        ));
-        last_doc_id = doc_id;
-    }
-    let embedding = query("test-model@rev1", vec![1.0, 0.0]);
-    let unfiltered = SearchRequest {
-        query_text: None,
-        query_embedding: Some(&embedding),
-        limit: None,
-        candidate_filter: None,
-    };
-    let hits = search_chunks(&conn, &table, &unfiltered).unwrap();
-    assert_eq!(hits.len(), FUSION_DEPTH);
-    assert!(
-        hits.iter().all(|hit| hit.doc_id != last_doc_id),
-        "the far candidate is outside the unrestricted depth"
-    );
-
-    let params = [SqlParam::Integer(last_doc_id)];
-    let filter = CandidateFilter::query("SELECT doc_id FROM items WHERE doc_id = ?1", &params);
-    let filtered = SearchRequest {
-        query_text: None,
-        query_embedding: Some(&embedding),
-        limit: None,
-        candidate_filter: Some(&filter),
-    };
-    let hits = search_chunks(&conn, &table, &filtered).unwrap();
-    assert_eq!(hits.len(), 1);
-    assert_eq!(hits[0].doc_id, last_doc_id);
-    assert_eq!(hits[0].score, 1.0 / 61.0);
-}
-
-#[test]
-fn tc_326_full_text_ranking_is_restricted_before_the_depth_cut() {
-    let db = TestDb::open();
-    let conn = db.conn();
-    let table = create_table(&conn, "docs", &descriptor()).unwrap();
-    db.exec("CREATE TABLE items(doc_id INTEGER PRIMARY KEY, source TEXT NOT NULL)");
-    let count = FUSION_DEPTH + 5;
-    let mut candidate_doc_id = 0;
-    for index in 0..count {
-        let is_candidate = index + 1 == count;
-        let text = if is_candidate {
-            format!("needle {}", "filler ".repeat(60))
-        } else {
-            "needle needle needle".to_string()
-        };
-        let vector = if is_candidate {
-            [1.0f32, 0.0]
-        } else {
-            [0.0, 1.0]
-        };
-        let doc_id = insert_document(
-            &conn,
-            &table,
-            &doc("s", &text),
-            &[chunk(&text, 0, text.len(), &vector)],
-        )
-        .unwrap();
-        db.exec(&format!(
-            "INSERT INTO items(doc_id, source) VALUES ({doc_id}, 'item')"
-        ));
-        if is_candidate {
-            candidate_doc_id = doc_id;
-        }
-    }
-    let embedding = query("test-model@rev1", vec![0.0, 1.0]);
-    let unfiltered = SearchRequest {
-        query_text: Some("needle"),
-        query_embedding: Some(&embedding),
-        limit: None,
-        candidate_filter: None,
-    };
-    let hits = search_chunks(&conn, &table, &unfiltered).unwrap();
-    assert!(
-        hits.iter().all(|hit| hit.doc_id != candidate_doc_id),
-        "the worst full-text candidate is outside the unrestricted depth"
-    );
-
-    let params = [SqlParam::Integer(candidate_doc_id)];
-    let filter = CandidateFilter::query("SELECT doc_id FROM items WHERE doc_id = ?1", &params);
-    let filtered = SearchRequest {
-        query_text: Some("needle"),
-        query_embedding: Some(&embedding),
-        limit: None,
-        candidate_filter: Some(&filter),
-    };
-    let hits = search_chunks(&conn, &table, &filtered).unwrap();
-    assert_eq!(hits.len(), 1);
-    assert_eq!(hits[0].doc_id, candidate_doc_id);
-    assert_eq!(hits[0].score, 1.0 / 61.0);
-}
-
-#[test]
-fn tc_326_candidate_filter_handles_all_parameter_types_and_errors() {
-    let db = TestDb::open();
-    let conn = db.conn();
-    let table = create_table(&conn, "docs", &descriptor()).unwrap();
-    let text = "needle";
-    let embedding = [1.0f32, 0.0];
-    let doc_id = insert_document(
-        &conn,
-        &table,
-        &doc("s", text),
-        &[chunk(text, 0, text.len(), &embedding)],
-    )
-    .unwrap();
-    db.exec(
-        "CREATE TABLE items(
-            doc_id INTEGER PRIMARY KEY,
-            rank INTEGER,
-            weight REAL,
-            tag BLOB,
-            note TEXT
-        )",
-    );
-    db.exec(&format!(
-        "INSERT INTO items(doc_id, rank, weight, tag, note) \
-         VALUES ({doc_id}, 7, 1.5, X'6162', NULL)"
-    ));
-    let query_embedding = query("test-model@rev1", vec![1.0, 0.0]);
-    let run = |filter: &CandidateFilter<'_>| {
-        let request = SearchRequest {
-            query_text: Some("needle"),
-            query_embedding: Some(&query_embedding),
-            limit: None,
-            candidate_filter: Some(filter),
-        };
-        search_chunks(&conn, &table, &request)
-    };
-
-    let params = [
-        SqlParam::Integer(7),
-        SqlParam::Real(1.5),
-        SqlParam::Blob(b"ab"),
-        SqlParam::Null,
-    ];
-    let filter = CandidateFilter::query(
-        "SELECT doc_id FROM items \
-         WHERE rank = ?1 AND weight = ?2 AND tag = ?3 AND note IS ?4",
-        &params,
-    );
-    let hits = run(&filter).unwrap();
-    assert_eq!(hits.len(), 1);
-    assert_eq!(hits[0].doc_id, doc_id);
-
-    let params = [SqlParam::Text("missing")];
-    let empty = CandidateFilter::query("SELECT doc_id FROM items WHERE note = ?1", &params);
-    assert!(run(&empty).unwrap().is_empty());
-
-    let broken = CandidateFilter::query("SELECT nope FROM", &[]);
-    assert!(matches!(run(&broken), Err(Error::Sql(_))));
 }
 
 #[test]
@@ -1110,7 +764,6 @@ fn tc_312_tc_294_tc_325_registry_lives_in_the_context_not_the_database() {
         query_text: Some("custombody"),
         query_embedding: Some(&custom_query),
         limit: None,
-        candidate_filter: None,
     };
     let hits = search_chunks(&conn, &table, &request).unwrap();
     assert_eq!(hits.len(), 1);
@@ -1122,7 +775,6 @@ fn tc_312_tc_294_tc_325_registry_lives_in_the_context_not_the_database() {
         query_text: Some("plainbody"),
         query_embedding: Some(&plain_query),
         limit: None,
-        candidate_filter: None,
     };
     let hits = search_chunks(&conn, &table, &request).unwrap();
     assert_eq!(hits.len(), 1);
@@ -1186,7 +838,6 @@ fn tc_296_tc_313_tc_314_pre_cut_chunks_keep_boundaries_offsets_paths_and_metadat
         query_text: Some("zebra"),
         query_embedding: Some(&first_query),
         limit: None,
-        candidate_filter: None,
     };
     let hits = search_chunks(&conn, &table, &request).unwrap();
     assert_eq!(hits.len(), 1);
@@ -1205,7 +856,6 @@ fn tc_296_tc_313_tc_314_pre_cut_chunks_keep_boundaries_offsets_paths_and_metadat
         query_text: Some("omega"),
         query_embedding: Some(&second_query),
         limit: None,
-        candidate_filter: None,
     };
     let hits = search_chunks(&conn, &table, &request).unwrap();
     assert_eq!(hits.len(), 1);
@@ -1223,7 +873,6 @@ fn tc_296_tc_313_tc_314_pre_cut_chunks_keep_boundaries_offsets_paths_and_metadat
         query_text: Some("metaword"),
         query_embedding: Some(&meta_query),
         limit: None,
-        candidate_filter: None,
     };
     let hits = search_chunks(&conn, &table, &request).unwrap();
     assert!(hits.is_empty(), "meta_json must not be full-text indexed");
@@ -1296,7 +945,6 @@ fn tc_297_tc_318_tc_325_title_is_prepended_and_indexed_with_the_chunk() {
         query_text: Some("titleonlyword"),
         query_embedding: Some(&query_embedding),
         limit: None,
-        candidate_filter: None,
     };
     let hits = search_chunks(&conn, &table, &request).unwrap();
     assert_eq!(hits.len(), 1);
@@ -1338,7 +986,6 @@ fn tc_304_tc_329_grouped_search_returns_one_hit_per_document_with_best_score_and
         query_text: None,
         query_embedding: Some(&embedding),
         limit: None,
-        candidate_filter: None,
     };
 
     // Chunk-level hits expose every Chunk, ordered by Score then ids.
@@ -1384,7 +1031,6 @@ fn tc_304_tc_329_grouped_search_returns_one_hit_per_document_with_best_score_and
         query_text: None,
         query_embedding: Some(&embedding),
         limit: Some(1),
-        candidate_filter: None,
     };
     let documents = search_documents(&conn, &table, &limited).unwrap();
     assert_eq!(documents.len(), 1);
@@ -1420,7 +1066,6 @@ fn tc_304_tc_329_grouped_search_orders_equal_scores_by_doc_id() {
         query_text: Some("apple"),
         query_embedding: Some(&embedding),
         limit: None,
-        candidate_filter: None,
     };
 
     let chunk_hits = search_chunks(&conn, &table, &request).unwrap();

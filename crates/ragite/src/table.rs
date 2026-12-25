@@ -109,6 +109,12 @@ pub fn create_table(
     if descriptor.dimension() == 0 {
         return Err(Error::Sql("model dimension is zero".to_string()));
     }
+    let cutoff = descriptor.cosine_cutoff();
+    if !cutoff.is_finite() || !(0.0..=2.0).contains(&cutoff) {
+        return Err(Error::Sql(
+            "cosine cutoff must be finite and between 0 and 2".to_string(),
+        ));
+    }
     let table = Table {
         name: name.to_string(),
         descriptor: descriptor.clone(),
@@ -133,6 +139,7 @@ struct Created {
     documents: bool,
     chunk_rows: bool,
     meta: bool,
+    insert_trigger: bool,
     update_trigger: bool,
     delete_trigger: bool,
     vec: bool,
@@ -197,7 +204,17 @@ fn create_storage(conn: &Connection, table: &Table, created: &mut Created) -> Re
     insert.step()?;
 
     // The descriptor is immutable after creation (REQ-130): the database
-    // refuses to update or delete it.
+    // refuses to insert another descriptor row, update it or delete it.
+    sql::exec(
+        conn.db(),
+        &format!(
+            "CREATE TRIGGER {trigger} BEFORE INSERT ON {meta}
+             WHEN (SELECT count(*) FROM {meta}) >= 1
+             BEGIN SELECT RAISE(ABORT, 'table metadata is immutable'); END",
+            trigger = quote_ident(&format!("{}_meta_immutable_insert", table.name())),
+        ),
+    )?;
+    created.insert_trigger = true;
     sql::exec(
         conn.db(),
         &format!(
@@ -265,6 +282,15 @@ fn drop_created(conn: &Connection, table: &Table, created: &Created) {
             &format!(
                 "DROP TRIGGER IF EXISTS {}",
                 quote_ident(&format!("{}_meta_immutable_update", table.name()))
+            ),
+        );
+    }
+    if created.insert_trigger {
+        let _ = sql::exec(
+            conn.db(),
+            &format!(
+                "DROP TRIGGER IF EXISTS {}",
+                quote_ident(&format!("{}_meta_immutable_insert", table.name()))
             ),
         );
     }

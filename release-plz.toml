@@ -20,6 +20,22 @@ git_release_enable = false
 git_tag_name = "ragite-core/v{{ version }}"
 
 [[package]]
+name = "ragite-chunking"
+release = false
+
+[[package]]
+name = "ragite-embedding"
+release = false
+
+[[package]]
+name = "ragite"
+release = false
+
+[[package]]
+name = "ragite-models"
+release = false
+
+[[package]]
 name = "ragite-sqlite"
 version_group = "ragite"
 git_tag_name = "ragite/v{{ version }}"

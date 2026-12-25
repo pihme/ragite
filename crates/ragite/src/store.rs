@@ -25,7 +25,8 @@ pub struct Document<'a> {
 ///
 /// The boundaries, offsets, heading path and metadata are stored as supplied
 /// (REQ-128, REQ-129). The embedding carries no prefix and is stored as given
-/// (REQ-131).
+/// (REQ-131). The model id and vector length are validated against the
+/// Table's descriptor before anything is written (REQ-136).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ChunkInput<'a> {
     /// The Chunk text.
@@ -38,6 +39,8 @@ pub struct ChunkInput<'a> {
     pub heading_path: &'a [String],
     /// A caller-supplied JSON object, stored verbatim.
     pub meta_json: Option<&'a str>,
+    /// The model id the embedding was computed with.
+    pub model_id: &'a str,
     /// The caller's embedding for this Chunk.
     pub embedding: &'a [f32],
 }
@@ -109,11 +112,17 @@ pub fn delete_document(conn: &Connection, table: &Table, doc_id: i64) -> Result<
 }
 
 fn validate_embeddings(table: &Table, chunks: &[ChunkInput<'_>]) -> Result<(), Error> {
-    let expected = table.descriptor().dimension();
+    let descriptor = table.descriptor();
     for chunk in chunks {
-        if chunk.embedding.len() != expected {
+        if chunk.model_id != descriptor.id() {
+            return Err(Error::ModelMismatch {
+                expected: descriptor.id().to_string(),
+                got: chunk.model_id.to_string(),
+            });
+        }
+        if chunk.embedding.len() != descriptor.dimension() {
             return Err(Error::DimensionMismatch {
-                expected,
+                expected: descriptor.dimension(),
                 got: chunk.embedding.len(),
             });
         }

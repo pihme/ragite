@@ -119,6 +119,28 @@ pub fn create_table(
         }
     }
 
+    let mut created = Created::default();
+    if let Err(err) = create_storage(conn, &table, &mut created) {
+        drop_created(conn, &table, &created);
+        return Err(err);
+    }
+    Ok(table)
+}
+
+/// Storage objects a `create_table` call has created so far.
+#[derive(Default)]
+struct Created {
+    documents: bool,
+    chunk_rows: bool,
+    meta: bool,
+    update_trigger: bool,
+    delete_trigger: bool,
+    vec: bool,
+    fts: bool,
+}
+
+fn create_storage(conn: &Connection, table: &Table, created: &mut Created) -> Result<(), Error> {
+    let descriptor = table.descriptor();
     crate::vec::ensure(conn.db())?;
     let documents = quote_ident(&table.documents_table());
     let chunk_rows = quote_ident(&table.chunk_rows_table());
@@ -138,6 +160,7 @@ pub fn create_table(
             )"
         ),
     )?;
+    created.documents = true;
     sql::exec(
         conn.db(),
         &format!(
@@ -152,6 +175,7 @@ pub fn create_table(
             )"
         ),
     )?;
+    created.chunk_rows = true;
     sql::exec(
         conn.db(),
         &format!(
@@ -162,6 +186,7 @@ pub fn create_table(
             )"
         ),
     )?;
+    created.meta = true;
     let insert = Stmt::prepare(
         conn.db(),
         &format!("INSERT INTO {meta} (model_id, dimension, cosine_cutoff) VALUES (?1, ?2, ?3)"),
@@ -181,6 +206,7 @@ pub fn create_table(
             trigger = quote_ident(&format!("{}_meta_immutable_update", table.name())),
         ),
     )?;
+    created.update_trigger = true;
     sql::exec(
         conn.db(),
         &format!(
@@ -189,6 +215,7 @@ pub fn create_table(
             trigger = quote_ident(&format!("{}_meta_immutable_delete", table.name())),
         ),
     )?;
+    created.delete_trigger = true;
 
     sql::exec(
         conn.db(),
@@ -197,13 +224,74 @@ pub fn create_table(
             descriptor.dimension(),
         ),
     )?;
+    created.vec = true;
     sql::exec(
         conn.db(),
         &format!(
             "CREATE VIRTUAL TABLE {fts} USING fts5(text, tokenize = 'unicode61', content='', contentless_delete=1)"
         ),
     )?;
-    Ok(table)
+    created.fts = true;
+    Ok(())
+}
+
+/// Remove the objects a failed `create_table` call created. Only objects this
+/// call created are dropped; a pre-existing object with a colliding name stays.
+fn drop_created(conn: &Connection, table: &Table, created: &Created) {
+    if created.fts {
+        let _ = sql::exec(
+            conn.db(),
+            &format!("DROP TABLE IF EXISTS {}", quote_ident(&table.fts_table())),
+        );
+    }
+    if created.vec {
+        let _ = sql::exec(
+            conn.db(),
+            &format!("DROP TABLE IF EXISTS {}", quote_ident(&table.vec_table())),
+        );
+    }
+    if created.delete_trigger {
+        let _ = sql::exec(
+            conn.db(),
+            &format!(
+                "DROP TRIGGER IF EXISTS {}",
+                quote_ident(&format!("{}_meta_immutable_delete", table.name()))
+            ),
+        );
+    }
+    if created.update_trigger {
+        let _ = sql::exec(
+            conn.db(),
+            &format!(
+                "DROP TRIGGER IF EXISTS {}",
+                quote_ident(&format!("{}_meta_immutable_update", table.name()))
+            ),
+        );
+    }
+    if created.meta {
+        let _ = sql::exec(
+            conn.db(),
+            &format!("DROP TABLE IF EXISTS {}", quote_ident(&table.meta_table())),
+        );
+    }
+    if created.chunk_rows {
+        let _ = sql::exec(
+            conn.db(),
+            &format!(
+                "DROP TABLE IF EXISTS {}",
+                quote_ident(&table.chunk_rows_table())
+            ),
+        );
+    }
+    if created.documents {
+        let _ = sql::exec(
+            conn.db(),
+            &format!(
+                "DROP TABLE IF EXISTS {}",
+                quote_ident(&table.documents_table())
+            ),
+        );
+    }
 }
 
 /// Read an existing Table's descriptor from `<name>_meta`.

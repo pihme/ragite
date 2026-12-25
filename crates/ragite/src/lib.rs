@@ -31,6 +31,7 @@
 //! ```
 #![deny(missing_docs)]
 
+mod context;
 mod error;
 mod ffi;
 mod search;
@@ -42,6 +43,7 @@ mod vec;
 #[cfg(all(test, not(windows)))]
 mod tests;
 
+pub use crate::context::Context;
 pub use crate::error::Error;
 pub use crate::search::{
     ChunkHit, DocumentHit, FUSION_DEPTH, QueryEmbedding, SearchRequest, search_chunks,
@@ -53,4 +55,8 @@ pub use crate::store::{
 };
 pub use crate::table::{Connection, Table, create_table, drop_table, open_table};
 pub use ragite_chunking::unicode61;
+pub use ragite_chunking::{
+    Chunk, ChunkContext, Chunker, DoclingChunker, HtmlChunker, MarkdownChunker, PlainChunker,
+    chunk_docling, chunk_html, chunk_markdown, chunk_plain, embedding_text,
+};
 pub use ragite_embedding::{Embedder, ModelDescriptor, Role};

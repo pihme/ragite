@@ -168,12 +168,13 @@ fn insert_chunks(
         vec_insert.bind_blob(2, &crate::vec::embedding_blob(chunk.embedding))?;
         vec_insert.step()?;
 
+        let indexed = ragite_chunking::embedding_text(chunk.heading_path, chunk.text);
         let fts_insert = Stmt::prepare(
             conn.db(),
             &format!("INSERT INTO {fts} (rowid, text) VALUES (?1, ?2)"),
         )?;
         fts_insert.bind_i64(1, chunk_id)?;
-        fts_insert.bind_text(2, chunk.text)?;
+        fts_insert.bind_text(2, &indexed)?;
         fts_insert.step()?;
     }
     Ok(())

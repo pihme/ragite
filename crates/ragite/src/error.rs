@@ -30,6 +30,10 @@ pub enum Error {
     },
     /// No Table with that name exists in the connection.
     TableMissing(String),
+    /// A Format is unregistered or has parameters (REQ-72, REQ-127).
+    UnsupportedFormat(String),
+    /// A registered chunker failed while cutting a Document.
+    Chunking(String),
 }
 
 impl fmt::Display for Error {
@@ -49,6 +53,10 @@ impl fmt::Display for Error {
                 "embedding has {got} values, table dimension is {expected}"
             ),
             Error::TableMissing(name) => write!(formatter, "no table named {name}"),
+            Error::UnsupportedFormat(format) => {
+                write!(formatter, "format is not accepted: {format}")
+            }
+            Error::Chunking(message) => write!(formatter, "chunking failed: {message}"),
         }
     }
 }

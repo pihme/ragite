@@ -701,6 +701,7 @@ fn tc_312_tc_294_tc_325_registry_lives_in_the_context_not_the_database() {
             end: chunk.end,
             heading_path: &chunk.heading_path,
             meta_json: chunk.meta_json.as_deref(),
+            model_id: "test-model@rev1",
             embedding: &custom_embedding,
         });
     }
@@ -723,6 +724,7 @@ fn tc_312_tc_294_tc_325_registry_lives_in_the_context_not_the_database() {
             end: chunk.end,
             heading_path: &chunk.heading_path,
             meta_json: chunk.meta_json.as_deref(),
+            model_id: "test-model@rev1",
             embedding: &plain_embedding,
         });
     }
@@ -785,6 +787,7 @@ fn tc_296_tc_313_tc_314_pre_cut_chunks_keep_boundaries_offsets_paths_and_metadat
             end: first_end,
             heading_path: &first_path,
             meta_json: Some(r#"{"page":7,"note":"metaword"}"#),
+            model_id: "test-model@rev1",
             embedding: &[1.0, 0.0],
         },
         ChunkInput {
@@ -793,6 +796,7 @@ fn tc_296_tc_313_tc_314_pre_cut_chunks_keep_boundaries_offsets_paths_and_metadat
             end: second_end,
             heading_path: &second_path,
             meta_json: None,
+            model_id: "test-model@rev1",
             embedding: &[1.0, 0.0],
         },
     ];
@@ -902,6 +906,7 @@ fn tc_297_tc_318_tc_325_title_is_prepended_and_indexed_with_the_chunk() {
         end: prepared[0].end,
         heading_path: &prepared[0].heading_path,
         meta_json: prepared[0].meta_json.as_deref(),
+        model_id: "test-model@rev1",
         embedding: &embedding,
     };
     let document = Document {

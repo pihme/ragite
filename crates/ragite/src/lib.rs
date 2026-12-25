@@ -2,9 +2,9 @@
 //!
 //! A host that owns its SQLite connection uses this crate to create a Table
 //! with a model descriptor, store pre-cut Chunks with caller-supplied
-//! embeddings, and run chunk-level hybrid search. Ragite never opens a database
-//! and never commits or rolls back; it uses the host's connection and
-//! transaction (REQ-125, REQ-126, REQ-136).
+//! embeddings, and run chunk-level or grouped document-level hybrid search.
+//! Ragite never opens a database and never commits or rolls back; it uses the
+//! host's connection and transaction (REQ-125, REQ-126, REQ-136).
 //!
 //! ```no_run
 //! use ragite::{ChunkInput, Connection, Document, ModelDescriptor, create_table, insert_document};
@@ -21,6 +21,7 @@
 //!     end: 5,
 //!     heading_path: &[],
 //!     meta_json: None,
+//!     model_id: "my-model@rev",
 //!     embedding: &[0.1, 0.2, 0.3],
 //! }];
 //! let document = Document { source: "a.txt", text: "hello", format: "text/plain" };
@@ -45,8 +46,8 @@ mod tests;
 pub use crate::context::Context;
 pub use crate::error::Error;
 pub use crate::search::{
-    ChunkHit, FUSION_DEPTH, QueryEmbedding, SearchRequest, search_chunks,
-    search_chunks_with_embedder,
+    CandidateFilter, CandidateSql, ChunkHit, DocumentHit, FUSION_DEPTH, QueryEmbedding,
+    SearchRequest, SqlParam, search_chunks, search_chunks_with_embedder, search_documents,
 };
 pub use crate::store::{
     ChunkInput, Document, delete_document, heading_path_json, insert_document, replace_document,

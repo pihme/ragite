@@ -28,6 +28,8 @@ pub enum Error {
         /// The embedding's length.
         got: usize,
     },
+    /// A built-in or host-supplied embedder failed to compute an embedding.
+    Embedding(String),
     /// No Table with that name exists in the connection.
     TableMissing(String),
     /// A Format is unregistered or has parameters (REQ-72, REQ-127).
@@ -52,6 +54,7 @@ impl fmt::Display for Error {
                 formatter,
                 "embedding has {got} values, table dimension is {expected}"
             ),
+            Error::Embedding(message) => write!(formatter, "embedding failed: {message}"),
             Error::TableMissing(name) => write!(formatter, "no table named {name}"),
             Error::UnsupportedFormat(format) => {
                 write!(formatter, "format is not accepted: {format}")

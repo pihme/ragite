@@ -1,10 +1,11 @@
-//! Chunk-level hybrid search.
+//! Chunk-level and grouped document-level hybrid search.
 //!
 //! The vector ranking (sqlite-vec, cosine distance) and the full-text ranking
 //! (FTS5, `unicode61`) are fused with Reciprocal Rank Fusion, k = 60, equal
 //! weights (REQ-15, REQ-132). Each ranking is cut at the fusion depth before
-//! fusion. Hits are ordered by score, then `doc_id`, then `chunk_id`
-//! (REQ-144).
+//! fusion. Chunk hits are ordered by score, then `doc_id`, then `chunk_id`;
+//! grouped document hits carry one hit per Document, the best Chunk score and
+//! up to three best passages (REQ-119, REQ-144).
 
 use std::collections::{HashMap, HashSet};
 
@@ -16,6 +17,7 @@ use crate::table::{Connection, Table};
 pub const FUSION_DEPTH: usize = 50;
 
 const RRF_K: f64 = 60.0;
+const MAX_PASSAGES: usize = 3;
 
 /// A caller-supplied query embedding and the model it belongs to (REQ-137).
 #[derive(Debug, Clone, PartialEq)]
@@ -35,6 +37,21 @@ pub struct SearchRequest<'a> {
     pub query_embedding: Option<&'a QueryEmbedding>,
     /// The maximum number of hits to return. `None` returns every fused row.
     pub limit: Option<usize>,
+}
+
+/// One grouped document-level hit (REQ-119, REQ-144).
+#[derive(Debug, Clone, PartialEq)]
+pub struct DocumentHit {
+    /// The Document id.
+    pub doc_id: i64,
+    /// The Chunk id of the Document's best Chunk.
+    pub chunk_id: i64,
+    /// The Document's Score: its best Chunk's Score.
+    pub score: f64,
+    /// The Document's Source.
+    pub source: String,
+    /// Up to three best passages, ordered by Score then Chunk id.
+    pub passages: Vec<ChunkHit>,
 }
 
 /// One chunk-level hit.
@@ -68,6 +85,67 @@ struct FusedChunk {
 
 /// Search a Table's Chunks with vector and full-text ranking fused.
 pub fn search_chunks(
+    conn: &Connection,
+    table: &Table,
+    request: &SearchRequest<'_>,
+) -> Result<Vec<ChunkHit>, Error> {
+    let mut hits = search_all_chunks(conn, table, request)?;
+    if let Some(limit) = request.limit {
+        hits.truncate(limit);
+    }
+    Ok(hits)
+}
+
+/// Search a Table at the Document level, grouping Chunk hits by `doc_id`.
+///
+/// Each Document appears once with the Score of its best Chunk and up to three
+/// best passages ordered by Score. Documents are ordered by Score, then
+/// `doc_id`, then the best Chunk id; `limit` counts Documents (REQ-119,
+/// REQ-144).
+pub fn search_documents(
+    conn: &Connection,
+    table: &Table,
+    request: &SearchRequest<'_>,
+) -> Result<Vec<DocumentHit>, Error> {
+    let hits = search_all_chunks(conn, table, request)?;
+    let mut groups: HashMap<i64, Vec<ChunkHit>> = HashMap::new();
+    for hit in hits {
+        let passages = groups.entry(hit.doc_id).or_default();
+        if passages.len() < MAX_PASSAGES {
+            passages.push(hit);
+        }
+    }
+    let mut documents: Vec<DocumentHit> = groups
+        .into_iter()
+        .map(|(doc_id, passages)| {
+            let (chunk_id, score, source) = {
+                let best = &passages[0];
+                (best.chunk_id, best.score, best.source.clone())
+            };
+            DocumentHit {
+                doc_id,
+                chunk_id,
+                score,
+                source,
+                passages,
+            }
+        })
+        .collect();
+    documents.sort_by(|left, right| {
+        right
+            .score
+            .partial_cmp(&left.score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then(left.doc_id.cmp(&right.doc_id))
+            .then(left.chunk_id.cmp(&right.chunk_id))
+    });
+    if let Some(limit) = request.limit {
+        documents.truncate(limit);
+    }
+    Ok(documents)
+}
+
+fn search_all_chunks(
     conn: &Connection,
     table: &Table,
     request: &SearchRequest<'_>,
@@ -112,9 +190,6 @@ pub fn search_chunks(
             .then(left.doc_id.cmp(&right.doc_id))
             .then(left.chunk_id.cmp(&right.chunk_id))
     });
-    if let Some(limit) = request.limit {
-        fused.truncate(limit);
-    }
     load_hits(conn, table, &fused)
 }
 

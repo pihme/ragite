@@ -1200,7 +1200,7 @@ fn is_token(code: u32) -> bool {
 
 /// Tokens of `text`, in order, with duplicates removed.
 /// An empty result means the full-text side matches nothing (REQ-75).
-pub(super) fn tokens(text: &str) -> Vec<String> {
+pub fn tokens(text: &str) -> Vec<String> {
     let codes: Vec<u32> = text.chars().map(|ch| ch as u32).collect();
     let mut out = Vec::new();
     let mut i = 0;

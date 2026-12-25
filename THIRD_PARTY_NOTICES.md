@@ -18,7 +18,7 @@ Public domain. The headers `third_party/sqlite/sqlite3.h` and `third_party/sqlit
 
 The extension does not compile or link `sqlite3.c`. A host application supplies SQLite and loads RAGite.
 
-The category, case-fold, and diacritic tables in `crates/ragite-sqlite/src/vtab/unicode61.rs` are copied from SQLite's public-domain `ext/fts5/fts5_unicode2.c`. Those bytes are the same in SQLite 3.45.1 and 3.50.2. The file is machine-generated from Unicode 6.1 and carries the same blessing as the headers above. RAGite uses them so a `MATCH` can be split into the tokens the full-text index stored without writing a temporary table.
+The category, case-fold, and diacritic tables in `crates/ragite-chunking/src/unicode61.rs` are copied from SQLite's public-domain `ext/fts5/fts5_unicode2.c`. Those bytes are the same in SQLite 3.45.1 and 3.50.2. The file is machine-generated from Unicode 6.1 and carries the same blessing as the headers above. RAGite uses them so a `MATCH` can be split into the tokens the full-text index stored without writing a temporary table.
 
 ### sqlite-vec 0.1.9
 

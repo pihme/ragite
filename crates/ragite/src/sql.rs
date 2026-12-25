@@ -1,0 +1,164 @@
+//! Small helpers over the SQLite function pointers. The host owns the database.
+
+use std::ffi::{CStr, CString, c_char, c_int};
+use std::ptr;
+
+use crate::error::Error;
+use crate::ffi::{self, SQLITE_DONE, SQLITE_NULL, SQLITE_OK, SQLITE_ROW, sqlite3, sqlite3_stmt};
+
+/// Quote an SQL identifier by doubling embedded double quotes.
+pub fn quote_ident(name: &str) -> String {
+    format!("\"{}\"", name.replace('"', "\"\""))
+}
+
+pub fn errmsg(db: *mut sqlite3) -> String {
+    unsafe {
+        let ptr = ffi::sqlite3_errmsg(db);
+        if ptr.is_null() {
+            return "sqlite error".to_string();
+        }
+        CStr::from_ptr(ptr).to_string_lossy().into_owned()
+    }
+}
+
+/// A prepared statement that is finalized on drop.
+pub struct Stmt {
+    raw: *mut sqlite3_stmt,
+}
+
+impl Drop for Stmt {
+    fn drop(&mut self) {
+        unsafe {
+            ffi::sqlite3_finalize(self.raw);
+        }
+    }
+}
+
+impl Stmt {
+    pub fn prepare(db: *mut sqlite3, sql: &str) -> Result<Self, Error> {
+        let c_sql = CString::new(sql).map_err(|_| Error::Sql("sql contains a nul".to_string()))?;
+        let mut raw = ptr::null_mut();
+        let rc =
+            unsafe { ffi::sqlite3_prepare_v2(db, c_sql.as_ptr(), -1, &mut raw, ptr::null_mut()) };
+        if rc != SQLITE_OK {
+            return Err(Error::Sql(errmsg(db)));
+        }
+        Ok(Self { raw })
+    }
+
+    pub fn bind_null(&self, index: c_int) -> Result<(), Error> {
+        self.check(unsafe { ffi::sqlite3_bind_null(self.raw, index) })
+    }
+
+    pub fn bind_i64(&self, index: c_int, value: i64) -> Result<(), Error> {
+        self.check(unsafe { ffi::sqlite3_bind_int64(self.raw, index, value) })
+    }
+
+    pub fn bind_double(&self, index: c_int, value: f64) -> Result<(), Error> {
+        self.check(unsafe { ffi::sqlite3_bind_double(self.raw, index, value) })
+    }
+
+    pub fn bind_text(&self, index: c_int, value: &str) -> Result<(), Error> {
+        let rc = unsafe {
+            ffi::sqlite3_bind_text(
+                self.raw,
+                index,
+                value.as_ptr().cast::<c_char>(),
+                value.len() as c_int,
+                ffi::sqlite_transient(),
+            )
+        };
+        self.check(rc)
+    }
+
+    pub fn bind_blob(&self, index: c_int, value: &[u8]) -> Result<(), Error> {
+        let rc = unsafe {
+            ffi::sqlite3_bind_blob(
+                self.raw,
+                index,
+                value.as_ptr().cast(),
+                value.len() as c_int,
+                ffi::sqlite_transient(),
+            )
+        };
+        self.check(rc)
+    }
+
+    /// Advance one row. `Ok(true)` is `SQLITE_ROW`, `Ok(false)` is `SQLITE_DONE`.
+    pub fn step(&self) -> Result<bool, Error> {
+        let rc = unsafe { ffi::sqlite3_step(self.raw) };
+        if rc == SQLITE_ROW {
+            Ok(true)
+        } else if rc == SQLITE_DONE {
+            Ok(false)
+        } else {
+            Err(Error::Sql(errmsg(unsafe {
+                ffi::sqlite3_db_handle(self.raw)
+            })))
+        }
+    }
+
+    pub fn column_i64(&self, index: c_int) -> i64 {
+        unsafe { ffi::sqlite3_column_int64(self.raw, index) }
+    }
+
+    /// Real column, or `None` when the value is NULL.
+    pub fn column_double(&self, index: c_int) -> Option<f64> {
+        unsafe {
+            if ffi::sqlite3_column_type(self.raw, index) == SQLITE_NULL {
+                return None;
+            }
+            Some(ffi::sqlite3_column_double(self.raw, index))
+        }
+    }
+
+    pub fn column_text(&self, index: c_int) -> Option<String> {
+        unsafe {
+            if ffi::sqlite3_column_type(self.raw, index) == SQLITE_NULL {
+                return None;
+            }
+            let ptr = ffi::sqlite3_column_text(self.raw, index);
+            if ptr.is_null() {
+                return None;
+            }
+            let n = ffi::sqlite3_column_bytes(self.raw, index) as usize;
+            let bytes = std::slice::from_raw_parts(ptr, n);
+            Some(String::from_utf8_lossy(bytes).into_owned())
+        }
+    }
+
+    fn check(&self, rc: c_int) -> Result<(), Error> {
+        if rc == SQLITE_OK {
+            Ok(())
+        } else {
+            Err(Error::Sql(errmsg(unsafe {
+                ffi::sqlite3_db_handle(self.raw)
+            })))
+        }
+    }
+}
+
+/// Run a statement that returns no rows (or whose rows are ignored).
+pub fn exec(db: *mut sqlite3, sql: &str) -> Result<(), Error> {
+    let stmt = Stmt::prepare(db, sql)?;
+    while stmt.step()? {}
+    Ok(())
+}
+
+pub fn last_insert_rowid(db: *mut sqlite3) -> i64 {
+    unsafe { ffi::sqlite3_last_insert_rowid(db) }
+}
+
+pub fn changes(db: *mut sqlite3) -> i64 {
+    unsafe { i64::from(ffi::sqlite3_changes(db)) }
+}
+
+/// True when `name` is a table or view in the connection's `main` schema.
+pub fn table_exists(db: *mut sqlite3, name: &str) -> Result<bool, Error> {
+    let stmt = Stmt::prepare(
+        db,
+        "SELECT 1 FROM main.sqlite_master WHERE name = ?1 AND type IN ('table', 'view')",
+    )?;
+    stmt.bind_text(1, name)?;
+    stmt.step()
+}

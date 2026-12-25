@@ -387,7 +387,7 @@ fn chunk_id_restriction(table: &Table<'_>, eqs: &[PushedTerm]) -> Result<String,
 /// No tokens must not be sent to FTS5. There is nothing to match, and the
 /// statement must not fail (REQ-75).
 fn fts_and_query(query: &str) -> Option<String> {
-    let tokens = super::unicode61::tokens(query);
+    let tokens = ragite_chunking::unicode61::tokens(query);
     if tokens.is_empty() {
         return None;
     }

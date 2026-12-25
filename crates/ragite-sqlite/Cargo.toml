@@ -17,6 +17,7 @@ builtin-model = ["ragite-core/builtin-model"]
 
 [dependencies]
 libsqlite3-sys = { version = "0.38.2", features = ["loadable_extension"] }
+ragite-chunking = { path = "../ragite-chunking" }
 ragite-core = { path = "../ragite-core", default-features = false }
 
 [build-dependencies]

@@ -1,6 +1,52 @@
 //! RAGite Rust library. Storage, search and the Rust API over the shared engine.
 //!
-//! This crate hosts embed in their own process and shares the storage, search
-//! and format logic with the SQLite extension. The full API arrives in later
-//! tickets; this crate only establishes the boundary and its dependency on
-//! `ragite-embedding`.
+//! A host that owns its SQLite connection uses this crate to create a Table
+//! with a model descriptor, store pre-cut Chunks with caller-supplied
+//! embeddings, and run chunk-level hybrid search. Ragite never opens a database
+//! and never commits or rolls back; it uses the host's connection and
+//! transaction (REQ-125, REQ-126, REQ-136).
+//!
+//! ```no_run
+//! use ragite::{ChunkInput, Connection, Document, ModelDescriptor, create_table, insert_document};
+//!
+//! # fn main() -> Result<(), ragite::Error> {
+//! // The host opens and owns the connection.
+//! # let db: *mut core::ffi::c_void = std::ptr::null_mut();
+//! let connection = unsafe { Connection::from_raw(db) };
+//! let descriptor = ModelDescriptor::new("my-model@rev", 3, 0.8);
+//! let table = create_table(&connection, "docs", &descriptor)?;
+//! let chunks = [ChunkInput {
+//!     text: "hello",
+//!     start: 0,
+//!     end: 5,
+//!     heading_path: &[],
+//!     meta_json: None,
+//!     embedding: &[0.1, 0.2, 0.3],
+//! }];
+//! let document = Document { source: "a.txt", text: "hello", format: "text/plain" };
+//! insert_document(&connection, &table, &document, &chunks)?;
+//! # Ok(())
+//! # }
+//! ```
+#![deny(missing_docs)]
+
+mod error;
+mod ffi;
+mod search;
+mod sql;
+mod store;
+mod table;
+mod vec;
+
+#[cfg(all(test, not(windows)))]
+mod tests;
+
+pub use crate::error::Error;
+pub use crate::search::{ChunkHit, FUSION_DEPTH, QueryEmbedding, SearchRequest, search_chunks};
+pub use crate::store::{
+    ChunkInput, Document, delete_document, heading_path_json, insert_document, replace_document,
+    sha256_hex,
+};
+pub use crate::table::{Connection, Table, create_table, drop_table, open_table};
+pub use ragite_chunking::unicode61;
+pub use ragite_embedding::{Embedder, ModelDescriptor, Role};

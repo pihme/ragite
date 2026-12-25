@@ -598,7 +598,11 @@ checksum = "69cdb34c158ceb288df11e18b4bd39de994f6657d83847bdffdbd7f346754b0f"
 name = "ragite"
 version = "0.0.0"
 dependencies = [
+ "cc",
+ "ragite-chunking",
  "ragite-embedding",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]
@@ -632,6 +636,7 @@ version = "1.1.10"
 dependencies = [
  "cc",
  "libsqlite3-sys",
+ "ragite-chunking",
  "ragite-core",
  "serde_json",
 ]

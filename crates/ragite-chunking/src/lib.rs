@@ -6,6 +6,8 @@
 //! item title: the engine prepends the item title as the outermost heading-path
 //! entry centrally (REQ-140).
 
+pub mod unicode61;
+
 /// One contiguous passage cut from one Document.
 ///
 /// `start` and `end` count Unicode scalar values, the same units as a Rust

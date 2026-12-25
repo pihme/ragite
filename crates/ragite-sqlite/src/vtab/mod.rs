@@ -22,7 +22,6 @@ use crate::sql::{self, Stmt};
 
 mod search;
 mod shadows;
-mod unicode61;
 
 const DOC_COLUMNS: &str =
     "doc_id INTEGER, text TEXT, source TEXT, format TEXT, hash TEXT, score REAL";

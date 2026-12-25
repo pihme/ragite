@@ -11,8 +11,9 @@ use crate::error::Error;
 use crate::ffi::{self, SQLITE_OK, sqlite3};
 use crate::sql::Stmt;
 use crate::{
-    ChunkInput, Connection, Document, ModelDescriptor, QueryEmbedding, SearchRequest, create_table,
-    delete_document, drop_table, insert_document, open_table, replace_document, search_chunks,
+    Chunk, ChunkContext, ChunkInput, Chunker, Connection, Context, Document, ModelDescriptor,
+    QueryEmbedding, SearchRequest, create_table, delete_document, drop_table, insert_document,
+    open_table, replace_document, search_chunks,
 };
 
 /// A host-owned in-memory database, for tests only.
@@ -467,4 +468,367 @@ fn tc_324_drop_table_removes_metadata_and_storage() {
         open_table(&conn, "docs"),
         Err(Error::TableMissing(_))
     ));
+}
+
+/// A custom chunker that records its input in the returned metadata.
+struct CustomChunker;
+
+impl Chunker for CustomChunker {
+    fn chunk(&self, context: &ChunkContext) -> Result<Vec<Chunk>, String> {
+        if context.format != "application/x-custom" {
+            return Err(format!("unexpected format: {}", context.format));
+        }
+        if context.text == "fail" {
+            return Err("custom chunker failure".to_string());
+        }
+        Ok(vec![Chunk {
+            text: context.text.clone(),
+            start: 0,
+            end: context.text.chars().count(),
+            heading_path: vec!["Inner".to_string()],
+            meta_json: Some(r#"{"custom":true}"#.to_string()),
+        }])
+    }
+}
+
+fn chunk_context<'a>(format: &'a str, text: &'a str, title: Option<&str>) -> ChunkContext {
+    ChunkContext {
+        title: title.map(str::to_string),
+        source: "item-source".to_string(),
+        format: format.to_string(),
+        text: text.to_string(),
+    }
+}
+
+#[test]
+fn tc_325_tc_312_context_registers_custom_chunkers_and_builtin_formats() {
+    let mut context = Context::new();
+    for format in [
+        "text/plain",
+        "text/markdown",
+        "text/html",
+        "application/vnd.docling.document+json",
+    ] {
+        assert!(context.has_format(format), "{format}");
+    }
+    context
+        .register_chunker("Application/X-Custom", CustomChunker)
+        .unwrap();
+    assert!(context.has_format("application/x-custom"));
+
+    let custom = context
+        .prepare(&chunk_context(
+            "APPLICATION/X-CUSTOM",
+            "custom body",
+            Some("Item"),
+        ))
+        .unwrap();
+    assert_eq!(custom.len(), 1);
+    assert_eq!(custom[0].text, "custom body");
+    assert_eq!((custom[0].start, custom[0].end), (0, 11));
+    assert_eq!(
+        custom[0].heading_path,
+        vec!["Item".to_string(), "Inner".to_string()]
+    );
+    assert_eq!(custom[0].meta_json.as_deref(), Some(r#"{"custom":true}"#));
+
+    // A built-in cutter still works, with letter-case matching and no title.
+    let plain = context
+        .prepare(&chunk_context("TEXT/PLAIN", "a\n\nb", None))
+        .unwrap();
+    assert_eq!(
+        plain.iter().map(|c| c.text.as_str()).collect::<Vec<_>>(),
+        vec!["a", "b"]
+    );
+    assert!(plain.iter().all(|c| c.heading_path.is_empty()));
+
+    let markdown = context
+        .prepare(&chunk_context("text/markdown", "# Title\n\nBody", None))
+        .unwrap();
+    assert_eq!(markdown.len(), 2);
+    assert_eq!(markdown[1].heading_path, vec!["Title".to_string()]);
+    let html = context
+        .prepare(&chunk_context("text/html", "<h1>T</h1><p>Body</p>", None))
+        .unwrap();
+    assert_eq!(html.len(), 2);
+    assert_eq!(html[1].heading_path, vec!["T".to_string()]);
+    let docling = context
+        .prepare(&chunk_context(
+            "application/vnd.docling.document+json",
+            r##"{"schema_name":"DoclingDocument","texts":[{"self_ref":"#/texts/0","label":"text","text":"Body"}],"body":{"children":[{"$ref":"#/texts/0"}]}}"##,
+            None,
+        ))
+        .unwrap();
+    assert_eq!(docling.len(), 1);
+    assert_eq!(docling[0].text, "Body");
+
+    // An unregistered format, a format with parameters, and a registration
+    // with parameters all fail.
+    let unregistered = context
+        .prepare(&chunk_context("application/x-unknown", "text", None))
+        .unwrap_err();
+    assert!(matches!(unregistered, Error::UnsupportedFormat(_)));
+    assert!(unregistered.to_string().contains("application/x-unknown"));
+    let parameter = context
+        .prepare(&chunk_context("text/plain; charset=utf-8", "text", None))
+        .unwrap_err();
+    assert!(matches!(parameter, Error::UnsupportedFormat(_)));
+    assert!(parameter.to_string().contains("charset=utf-8"));
+    assert!(matches!(
+        context
+            .register_chunker("application/x-other; charset=utf-8", CustomChunker)
+            .unwrap_err(),
+        Error::UnsupportedFormat(_)
+    ));
+
+    let failed = context
+        .prepare(&chunk_context("application/x-custom", "fail", None))
+        .unwrap_err();
+    assert!(matches!(failed, Error::Chunking(_)));
+    assert!(failed.to_string().contains("custom chunker failure"));
+}
+
+#[test]
+fn tc_312_tc_294_tc_325_registry_lives_in_the_context_not_the_database() {
+    let mut context = Context::new();
+    context
+        .register_chunker("application/x-custom", CustomChunker)
+        .unwrap();
+    let custom_chunks = context
+        .prepare(&chunk_context("application/x-custom", "custombody", None))
+        .unwrap();
+
+    let db = TestDb::open();
+    let conn = db.conn();
+    let table = create_table(&conn, "docs", &descriptor()).unwrap();
+    let custom_embedding = [1.0, 0.0];
+    let mut inputs = Vec::new();
+    for chunk in &custom_chunks {
+        inputs.push(ChunkInput {
+            text: &chunk.text,
+            start: chunk.start,
+            end: chunk.end,
+            heading_path: &chunk.heading_path,
+            meta_json: chunk.meta_json.as_deref(),
+            embedding: &custom_embedding,
+        });
+    }
+    let custom_doc = Document {
+        source: "custom.src",
+        text: "custombody",
+        format: "application/x-custom",
+    };
+    insert_document(&conn, &table, &custom_doc, &inputs).unwrap();
+
+    let plain_chunks = context
+        .prepare(&chunk_context("text/plain", "plainbody", None))
+        .unwrap();
+    let plain_embedding = [0.0, 1.0];
+    let mut plain_inputs = Vec::new();
+    for chunk in &plain_chunks {
+        plain_inputs.push(ChunkInput {
+            text: &chunk.text,
+            start: chunk.start,
+            end: chunk.end,
+            heading_path: &chunk.heading_path,
+            meta_json: chunk.meta_json.as_deref(),
+            embedding: &plain_embedding,
+        });
+    }
+    let plain_doc = Document {
+        source: "plain.src",
+        text: "plainbody",
+        format: "text/plain",
+    };
+    insert_document(&conn, &table, &plain_doc, &plain_inputs).unwrap();
+
+    let custom_query = query("test-model@rev1", vec![1.0, 0.0]);
+    let request = SearchRequest {
+        query_text: Some("custombody"),
+        query_embedding: Some(&custom_query),
+        limit: None,
+    };
+    let hits = search_chunks(&conn, &table, &request).unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].source, "custom.src");
+    assert_eq!(hits[0].chunk, "custombody");
+
+    let plain_query = query("test-model@rev1", vec![0.0, 1.0]);
+    let request = SearchRequest {
+        query_text: Some("plainbody"),
+        query_embedding: Some(&plain_query),
+        limit: None,
+    };
+    let hits = search_chunks(&conn, &table, &request).unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].source, "plain.src");
+    assert_eq!(hits[0].chunk, "plainbody");
+
+    // The registry is not in the database: a fresh context does not know the
+    // custom format even though the database has a Document of that format.
+    let fresh = Context::new();
+    let err = fresh
+        .prepare(&chunk_context("application/x-custom", "custombody", None))
+        .unwrap_err();
+    assert!(matches!(err, Error::UnsupportedFormat(_)));
+}
+
+#[test]
+fn tc_296_tc_313_tc_314_pre_cut_chunks_keep_boundaries_offsets_paths_and_metadata() {
+    let db = TestDb::open();
+    let conn = db.conn();
+    let table = create_table(&conn, "docs", &descriptor()).unwrap();
+
+    let first_text = format!("zebra {}", "a".repeat(520));
+    let second_text = format!("omega {}", "b".repeat(520));
+    let doc_text = "x".repeat(1200);
+    let first_end = first_text.chars().count();
+    let second_start = first_end - 13;
+    let second_end = second_start + second_text.chars().count();
+    let first_path = vec!["Supplied".to_string(), "Path".to_string()];
+    let second_path = vec!["Other".to_string()];
+    let chunks = [
+        ChunkInput {
+            text: &first_text,
+            start: 0,
+            end: first_end,
+            heading_path: &first_path,
+            meta_json: Some(r#"{"page":7,"note":"metaword"}"#),
+            embedding: &[1.0, 0.0],
+        },
+        ChunkInput {
+            text: &second_text,
+            start: second_start,
+            end: second_end,
+            heading_path: &second_path,
+            meta_json: None,
+            embedding: &[1.0, 0.0],
+        },
+    ];
+    let document = Document {
+        source: "supplied.src",
+        text: &doc_text,
+        format: "text/plain",
+    };
+    insert_document(&conn, &table, &document, &chunks).unwrap();
+
+    // A word only in the first Chunk finds it with the supplied fields intact.
+    // The query vector is far from both stored vectors, so only full-text finds it.
+    let first_query = query("test-model@rev1", vec![-1.0, 0.0]);
+    let request = SearchRequest {
+        query_text: Some("zebra"),
+        query_embedding: Some(&first_query),
+        limit: None,
+    };
+    let hits = search_chunks(&conn, &table, &request).unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].chunk, first_text);
+    assert_eq!(hits[0].chunk.chars().count(), first_end);
+    assert!(hits[0].chunk.chars().count() > 512);
+    assert_eq!((hits[0].start, hits[0].end), (0, first_end as i64));
+    assert_eq!(hits[0].heading_path, r#"["Supplied","Path"]"#);
+    assert_eq!(
+        hits[0].meta_json.as_deref(),
+        Some(r#"{"page":7,"note":"metaword"}"#)
+    );
+
+    let second_query = query("test-model@rev1", vec![-1.0, 0.0]);
+    let request = SearchRequest {
+        query_text: Some("omega"),
+        query_embedding: Some(&second_query),
+        limit: None,
+    };
+    let hits = search_chunks(&conn, &table, &request).unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].chunk, second_text);
+    assert_eq!(
+        (hits[0].start, hits[0].end),
+        (second_start as i64, second_end as i64)
+    );
+    assert_eq!(hits[0].heading_path, r#"["Other"]"#);
+    assert_eq!(hits[0].meta_json, None);
+
+    // meta_json is not part of the full-text index (REQ-133).
+    let meta_query = query("test-model@rev1", vec![-1.0, 0.0]);
+    let request = SearchRequest {
+        query_text: Some("metaword"),
+        query_embedding: Some(&meta_query),
+        limit: None,
+    };
+    let hits = search_chunks(&conn, &table, &request).unwrap();
+    assert!(hits.is_empty(), "meta_json must not be full-text indexed");
+}
+
+#[test]
+fn tc_297_tc_318_tc_325_title_is_prepended_and_indexed_with_the_chunk() {
+    let context = Context::new();
+    let prepared = context
+        .prepare(&chunk_context(
+            "text/plain",
+            "body text",
+            Some("titleonlyword"),
+        ))
+        .unwrap();
+    assert_eq!(prepared.len(), 1);
+    assert_eq!(prepared[0].text, "body text");
+    assert_eq!((prepared[0].start, prepared[0].end), (0, 9));
+    assert_eq!(prepared[0].heading_path, vec!["titleonlyword".to_string()]);
+    assert_eq!(prepared[0].embedding_text(), "titleonlyword\nbody text");
+
+    // Without a title, no heading-path entry is added.
+    let no_title = context
+        .prepare(&chunk_context("text/plain", "body text", None))
+        .unwrap();
+    assert!(no_title[0].heading_path.is_empty());
+    assert_eq!(no_title[0].embedding_text(), "body text");
+
+    // For Markdown, the item title sits above the document's own heading path.
+    let markdown = context
+        .prepare(&chunk_context(
+            "text/markdown",
+            "# Intro\n\nBody",
+            Some("Manual"),
+        ))
+        .unwrap();
+    assert_eq!(markdown.len(), 2);
+    assert_eq!(markdown[0].heading_path, vec!["Manual".to_string()]);
+    assert_eq!(
+        markdown[1].heading_path,
+        vec!["Manual".to_string(), "Intro".to_string()]
+    );
+    assert_eq!(markdown[1].text, "Body");
+    assert_eq!(markdown[1].embedding_text(), "Manual\nIntro\nBody");
+
+    // Store the plain Chunk with an embedding far from the query, so only the
+    // full-text ranking can find the title-only word.
+    let db = TestDb::open();
+    let conn = db.conn();
+    let table = create_table(&conn, "docs", &descriptor()).unwrap();
+    let embedding = [0.0, 1.0];
+    let input = ChunkInput {
+        text: &prepared[0].text,
+        start: prepared[0].start,
+        end: prepared[0].end,
+        heading_path: &prepared[0].heading_path,
+        meta_json: prepared[0].meta_json.as_deref(),
+        embedding: &embedding,
+    };
+    let document = Document {
+        source: "item.src",
+        text: "body text",
+        format: "text/plain",
+    };
+    insert_document(&conn, &table, &document, &[input]).unwrap();
+
+    let query_embedding = query("test-model@rev1", vec![1.0, 0.0]);
+    let request = SearchRequest {
+        query_text: Some("titleonlyword"),
+        query_embedding: Some(&query_embedding),
+        limit: None,
+    };
+    let hits = search_chunks(&conn, &table, &request).unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].chunk, "body text");
+    assert_eq!((hits[0].start, hits[0].end), (0, 9));
+    assert_eq!(hits[0].heading_path, r#"["titleonlyword"]"#);
 }

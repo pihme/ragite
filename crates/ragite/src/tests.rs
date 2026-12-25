@@ -4,8 +4,11 @@
 //! host; Ragite itself never opens a database (REQ-126).
 
 use core::ffi::c_void;
+use std::cell::RefCell;
 use std::ffi::CString;
 use std::ptr;
+
+use ragite_embedding::{EmbedError, Embedder, Role};
 
 use crate::error::Error;
 use crate::ffi::{self, SQLITE_OK, sqlite3};
@@ -13,7 +16,7 @@ use crate::sql::Stmt;
 use crate::{
     Chunk, ChunkContext, ChunkInput, Chunker, Connection, Context, Document, ModelDescriptor,
     QueryEmbedding, SearchRequest, create_table, delete_document, drop_table, insert_document,
-    open_table, replace_document, search_chunks,
+    open_table, replace_document, search_chunks, search_chunks_with_embedder,
 };
 
 /// A host-owned in-memory database, for tests only.
@@ -429,6 +432,184 @@ fn tc_302_tc_317_tc_129_hybrid_search_orders_limits_and_applies_cutoff() {
     let hits = search_chunks(&conn, &strict_table, &request).unwrap();
     assert_eq!(hits.len(), 1, "the descriptor cutoff is applied");
     assert_eq!(hits[0].chunk_id, 1);
+}
+
+/// A host-supplied embedding model that records every call and returns a
+/// fixed vector. The vector search engine only sees the role and text passed
+/// through the `Embedder` trait.
+struct RecordingEmbedder {
+    descriptor: ModelDescriptor,
+    vector: Vec<f32>,
+    calls: RefCell<Vec<(String, Role)>>,
+    fail: Option<&'static str>,
+}
+
+impl RecordingEmbedder {
+    fn new(descriptor: ModelDescriptor, vector: Vec<f32>) -> Self {
+        Self {
+            descriptor,
+            vector,
+            calls: RefCell::new(Vec::new()),
+            fail: None,
+        }
+    }
+
+    fn calls(&self) -> Vec<(String, Role)> {
+        self.calls.borrow().clone()
+    }
+}
+
+impl Embedder for RecordingEmbedder {
+    fn descriptor(&self) -> &ModelDescriptor {
+        &self.descriptor
+    }
+
+    fn embed(&self, text: &str, role: Role) -> Result<Vec<f32>, EmbedError> {
+        self.calls.borrow_mut().push((text.to_string(), role));
+        if let Some(message) = self.fail {
+            return Err(EmbedError::new(message));
+        }
+        Ok(self.vector.clone())
+    }
+}
+
+fn embedding_hex(values: &[f32]) -> String {
+    let mut out = String::new();
+    for value in values {
+        for byte in value.to_le_bytes() {
+            out.push_str(&format!("{byte:02X}"));
+        }
+    }
+    out
+}
+
+#[test]
+fn tc_299_tc_316_tc_322_builtin_embedder_computes_the_query_embedding() {
+    let db = TestDb::open();
+    let conn = db.conn();
+    let builtin = ModelDescriptor::new("builtin-model@rev1", 2, 0.5);
+    let table = create_table(&conn, "docs", &builtin).unwrap();
+    assert_eq!(table.descriptor().id(), "builtin-model@rev1");
+
+    // Caller-supplied passage embeddings are stored exactly as given: no
+    // prefix and no rewrite by the built-in model path.
+    let supplied = [1.0_f32, 0.0_f32];
+    let chunks = [
+        chunk("apple", 0, 5, &supplied),
+        chunk("alpha", 6, 11, &[0.0, 1.0]),
+    ];
+    insert_document(&conn, &table, &doc("s1", "apple alpha"), &chunks).unwrap();
+    assert_eq!(
+        db.scalar_text("SELECT hex(embedding) FROM docs_vec WHERE rowid = 1"),
+        Some(embedding_hex(&supplied))
+    );
+
+    let embedder = RecordingEmbedder::new(builtin.clone(), vec![1.0, 0.0]);
+    let request = SearchRequest {
+        query_text: Some("apple"),
+        query_embedding: None,
+        limit: None,
+    };
+    let hits = search_chunks_with_embedder(&conn, &table, &embedder, &request).unwrap();
+    assert_eq!(hits.len(), 1, "the descriptor cutoff is applied");
+    assert_eq!(hits[0].chunk, "apple");
+    assert_eq!(hits[0].chunk_id, 1);
+    assert_eq!(hits[0].score, 2.0 / 61.0);
+    assert_eq!(
+        embedder.calls(),
+        vec![("apple".to_string(), Role::Query)],
+        "query text is embedded with the query role"
+    );
+
+    // A caller-supplied query embedding still wins and is used prefix-free
+    // without running the embedder.
+    let supplied_query = query("builtin-model@rev1", vec![0.0, 1.0]);
+    let request = SearchRequest {
+        query_text: Some("apple"),
+        query_embedding: Some(&supplied_query),
+        limit: None,
+    };
+    let hits = search_chunks_with_embedder(&conn, &table, &embedder, &request).unwrap();
+    assert_eq!(hits.len(), 2);
+    assert_eq!(hits[0].chunk_id, 1, "full-text hit is still fused");
+    assert_eq!(embedder.calls().len(), 1, "embedder was not called again");
+}
+
+#[test]
+fn tc_299_tc_300_tc_322_embedder_descriptor_and_cutoff_are_validated() {
+    let db = TestDb::open();
+    let conn = db.conn();
+
+    // The Table's recorded cutoff is applied, independent of the cutoff on
+    // the embedder's descriptor.
+    let builtin = ModelDescriptor::new("builtin-model@rev1", 2, 0.001);
+    let table = create_table(&conn, "strict", &builtin).unwrap();
+    let chunks = [
+        chunk("apple", 0, 5, &[1.0, 0.0]),
+        chunk("banana", 6, 12, &[0.9, 0.1]),
+    ];
+    insert_document(&conn, &table, &doc("s1", "apple banana"), &chunks).unwrap();
+    let embedder = RecordingEmbedder::new(
+        ModelDescriptor::new("builtin-model@rev1", 2, 1.0),
+        vec![1.0, 0.0],
+    );
+    let request = SearchRequest {
+        query_text: Some("apple"),
+        query_embedding: None,
+        limit: None,
+    };
+    let hits = search_chunks_with_embedder(&conn, &table, &embedder, &request).unwrap();
+    assert_eq!(hits.len(), 1, "the Table descriptor cutoff is applied");
+    assert_eq!(hits[0].chunk_id, 1);
+
+    // An embedder for another model does not embed for this Table.
+    let wrong = RecordingEmbedder::new(
+        ModelDescriptor::new("other-model@rev2", 2, 1.0),
+        vec![1.0, 0.0],
+    );
+    let request = SearchRequest {
+        query_text: Some("apple"),
+        query_embedding: None,
+        limit: None,
+    };
+    let err = search_chunks_with_embedder(&conn, &table, &wrong, &request).unwrap_err();
+    assert_eq!(
+        err,
+        Error::ModelMismatch {
+            expected: "builtin-model@rev1".to_string(),
+            got: "other-model@rev2".to_string(),
+        }
+    );
+    assert!(wrong.calls().is_empty());
+
+    // An embedder whose vector does not have the Table's dimension fails.
+    let short = RecordingEmbedder::new(builtin.clone(), vec![1.0]);
+    let err = search_chunks_with_embedder(&conn, &table, &short, &request).unwrap_err();
+    assert_eq!(
+        err,
+        Error::DimensionMismatch {
+            expected: 2,
+            got: 1,
+        }
+    );
+
+    // A failing embedder reports its message.
+    let mut failing = RecordingEmbedder::new(builtin, vec![1.0, 0.0]);
+    failing.fail = Some("model could not embed");
+    let err = search_chunks_with_embedder(&conn, &table, &failing, &request).unwrap_err();
+    assert!(matches!(err, Error::Embedding(_)));
+    assert!(err.to_string().contains("model could not embed"));
+
+    // A query with neither text nor embedding still fails before the embedder.
+    let request = SearchRequest {
+        query_text: None,
+        query_embedding: None,
+        limit: None,
+    };
+    assert_eq!(
+        search_chunks_with_embedder(&conn, &table, &failing, &request).unwrap_err(),
+        Error::NoQuery
+    );
 }
 
 #[test]

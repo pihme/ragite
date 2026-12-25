@@ -262,6 +262,12 @@ The bundled weights are Hugging Face `minishlab/potion-retrieval-32M` at commit 
 
 That revision's file list has no LICENSE file. The model card `README.md` front matter says `license: mit`. The citation block in that card says `license = {MIT}`. The Hugging Face model record `cardData.license` is `mit`.
 
+### potion-multilingual-128M
+
+The bundled weights are Hugging Face `minishlab/potion-multilingual-128M` at commit `73908c3438cf03b6a01bcb9611d62b23d0726f08`. Files in `models/potion-multilingual-128M/`: `config.json`, `tokenizer.json`, `model.safetensors`. The ONNX file from that revision is not bundled. The model is MIT-licensed Model2Vec, 101 languages, 256 dimensions, and the model card at that revision declares no query or passage prefix. It is compiled into `ragite-models` when the `potion-multilingual-128M` feature is selected and is not in the default build.
+
+That revision's file list has no LICENSE file. The model card `README.md` front matter says `license: mit`. The Hugging Face model record `cardData.license` is `mit`.
+
 ### potion-base-8M (test fixture, not in the built extension)
 
 The repository also keeps Hugging Face `minishlab/potion-base-8M` at commit `bf8b056651a2c21b8d2565580b8569da283cab23` in `models/potion-base-8M/` for the provider-Model tests. It is not embedded in the default build.

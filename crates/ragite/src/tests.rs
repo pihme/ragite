@@ -169,9 +169,33 @@ fn tc_315_table_descriptor_is_immutable() {
     let db = TestDb::open();
     let conn = db.conn();
     create_table(&conn, "docs", &descriptor()).unwrap();
+    assert!(
+        db.try_exec(
+            "INSERT INTO docs_meta (model_id, dimension, cosine_cutoff) VALUES ('other', 9, 0.5)"
+        )
+        .is_err()
+    );
     assert!(db.try_exec("UPDATE docs_meta SET dimension = 9").is_err());
     assert!(db.try_exec("DELETE FROM docs_meta").is_err());
+    assert_eq!(db.scalar_i64("SELECT count(*) FROM docs_meta"), 1);
     assert_eq!(db.scalar_i64("SELECT dimension FROM docs_meta"), 2);
+}
+
+#[test]
+fn tc_315_create_table_rejects_an_invalid_cutoff() {
+    let db = TestDb::open();
+    let conn = db.conn();
+    for cutoff in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -0.1, 2.1] {
+        let invalid = ModelDescriptor::new("test-model@rev1", 2, cutoff);
+        let err = create_table(&conn, "docs", &invalid).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("cosine cutoff must be finite and between 0 and 2"),
+            "{cutoff}: {err}"
+        );
+        assert!(!db.table_exists("docs_documents"));
+        assert!(!db.table_exists("docs_meta"));
+    }
 }
 
 #[test]

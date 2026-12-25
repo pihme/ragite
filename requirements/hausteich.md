@@ -99,9 +99,9 @@ Replacing a document replaces its chunks, vectors and full-text rows in one tran
 Done when: tests cover insert, update, delete and rollback, with searches before and after.
 Do not reopen.
 
-**RAGITE-16: Concurrent writers and searches**
-RAGite supports more than one writer and concurrent searches in one process on one SQLite database. Searches see only committed state and do not fail because a write is in progress. SQLite write contention is reported so Hausteich can retry; the documented setup uses WAL mode.
-Done when: a concurrency test runs multiple writers and readers under WAL and observes committed results only, no partial item and no corruption.
+**RAGITE-16: Writer connections and concurrent searches**
+RAGite supports more than one writer connection and concurrent searches in one process on one SQLite database. SQLite serializes write transactions; searches see only committed state and do not fail because a write is in progress. SQLite write contention is reported so Hausteich can retry; the documented setup uses WAL mode.
+Done when: a concurrency test runs several writer connections and readers under WAL and observes committed results only, no partial item and no corruption.
 Do not reopen.
 
 ### Formats and later cuts

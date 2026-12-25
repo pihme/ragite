@@ -540,7 +540,7 @@ Unless a case says otherwise:
 
 ## REQ-121
 
-- **TC-306** Under WAL, several writers and readers run concurrently: searches see committed results only, no partial Document or corruption appears, and write contention is reported for retry.
+- **TC-306** Under WAL, several writer connections and readers run: SQLite serializes write transactions, searches see committed results only, no partial Document or corruption appears, and write contention is reported for retry.
 
 ## REQ-122
 

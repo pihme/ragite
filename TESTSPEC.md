@@ -1,8 +1,8 @@
 # Test specification
 
-Status: version 1. The cases in this file are implemented and run in CI. Cases carry stable IDs (`TC-n`). Tests cite these IDs, in the test name or a comment. A test may cite more than one case. New cases get the next free number. Removed numbers are not reused.
+Status: version 2 draft. Cases for active requirements are the current set; cases under Outdated requirements remain for history and are not active. Cases carry stable IDs (`TC-n`). Tests cite these IDs, in the test name or a comment. A test may cite more than one case. New cases get the next free number. Removed numbers are not reused.
 
-Each case checks the requirement in its heading. Headings follow [SPEC.md](SPEC.md). Terms are in [GLOSSARY.md](GLOSSARY.md). This file does not add requirements. The case IDs are TC-1 through TC-290.
+Each case checks the requirement in its heading. Headings follow [SPEC.md](SPEC.md). Terms are in [GLOSSARY.md](GLOSSARY.md). This file does not add requirements. The case IDs are TC-1 through TC-329.
 
 ## Conventions
 
@@ -13,22 +13,9 @@ Unless a case says otherwise:
 - The database is a fresh SQLite database, the extension is loaded, and the table is `docs` with companion `docs_chunks`.
 - `start` is inclusive and `end` is exclusive, in Unicode scalar values (Rust `char` indexes). A one-scalar chunk at the beginning has `start` 0 and `end` 1. Where the spec says the chunk text is the exact slice, that text equals the scalars in that half-open range.
 - "Fails" means the SQL statement returns an error. A failed write leaves the stored rows unchanged, except that ids already allocated stay consumed ([REQ-84](SPEC.md)).
-- `L` is the version 1 chunk length limit in Unicode scalars, `N` is the overlap in scalars, `D` is the number of Chunks taken from each ranking before fusion, and `M` is the maximum cosine distance kept on the vector ranking. All four come from SPEC section 8.1. Cases that name them read those recorded values. They do not hard-code a guess. Until section 8.1 records a value, that case is not runnable, and its ID stays reserved.
-- The build's one Model is called the built-in Model below. Its human-readable name and `name@revision` come from `ragite_list_models()`, not from a literal in the test.
-
-## REQ-1
-
-- **TC-1** Chunking, embedding, and search fusion live in a Rust library that does not depend on `libsqlite3-sys`.
-- **TC-2** The SQLite extension calls that library for chunking, embedding, and fusion.
-
-## REQ-2
-
-- **TC-3** The distributed artifact is a loadable SQLite extension.
-- **TC-4** The extension's FFI is a thin layer on `libsqlite3-sys`.
-
-## REQ-3
-
-- **TC-5** `CREATE VIRTUAL TABLE docs USING ragite` accepts `INSERT` and `SELECT`.
+- `L` is the version 1 chunk length limit in Unicode scalars, `N` is the overlap in scalars, `D` is the number of Chunks taken from each ranking before fusion, and `M` is the cosine cutoff in the Table's model descriptor. Cases that name them read those recorded values. They do not hard-code a guess.
+- A built-in Model available in the build is called the built-in Model below. Its human-readable name and `name@revision` come from `ragite_list_models()`, not from a literal in the test.
+- Rust library cases use a host-owned SQLite connection and transaction; extension cases load the extension.
 
 ## REQ-4
 
@@ -43,10 +30,6 @@ Unless a case says otherwise:
 
 - **TC-9** `Cargo.toml` sets `license = "MIT OR Apache-2.0"`, and the tree contains `LICENSE-MIT` and `LICENSE-APACHE`.
 - **TC-10** Every dependency, and every model weight compiled into the extension, has a permissive license compatible with MIT OR Apache-2.0. The license is read from that package's own metadata.
-
-## REQ-7
-
-- **TC-11** A Document is accepted only when its media type is `text/plain`, `text/markdown`, `text/html`, or `application/vnd.docling.document+json`.
 
 ## REQ-8
 
@@ -83,24 +66,6 @@ Unless a case says otherwise:
 
 - **TC-24** `DELETE` of one Document removes that Document and its Chunk, vector, and FTS rows, and leaves every other Document in place.
 
-## REQ-15
-
-- **TC-25** On `docs` and on `docs_chunks`, a `MATCH` query embeds the query and returns fused rows. `LIMIT` reduces how many of those rows come back. Each row it returns keeps the Score that row has in the same query without `LIMIT`.
-- **TC-26** The fused Score uses Reciprocal Rank Fusion with k = 60 and equal weights. A test of the fusion function with known ranks matches `1/(60+rank)` summed across the lists the Chunk appears in.
-- **TC-27** The caller has no argument for weights, for k, or for candidate depth. Two searches of the same table and query produce the same Scores when the stored Chunks are unchanged.
-- **TC-28** A Chunk that is present in only one of the two ranked lists still receives a Score and can appear in the result.
-- **TC-29** `MATCH` on `docs` returns one row per Document. That row's Score is the Score of the Document's best Chunk, including when the Document has several Chunks with lower Scores.
-- **TC-30** `MATCH` on `docs_chunks` returns one row per fused Chunk.
-- **TC-31** A `SELECT` without `MATCH` has `score` NULL on both surfaces.
-- **TC-32** Once `D` is recorded, each list contributes at most `D` Chunks, and both lists use that same `D`.
-
-## REQ-16
-
-- **TC-33** `docs_chunks` exposes `chunk`, `doc_id`, `source`, `start`, `end`, `heading_path`, `meta_json`, and `score`.
-- **TC-34** `heading_path` is a JSON array of strings, outermost first.
-- **TC-35** A plain-text Chunk has `heading_path` `[]`. A Chunk whose format is not a DoclingDocument has `meta_json` NULL.
-- **TC-258** `heading_path_json` of an empty path is `[]`. Titles `A` then `B` encode as `["A","B"]`. A title `say "hi"` encodes as `["say \"hi\""]`.
-
 ## REQ-17
 
 - **TC-36** `ragite_embed('docs', text, 'passage')` returns the same BLOB as the vector stored for a Chunk whose text is `text`.
@@ -116,11 +81,6 @@ Unless a case says otherwise:
 - **TC-43** A Node.js program loads the extension and runs `CREATE`, `INSERT`, and `SELECT`.
 - **TC-44** Version 1 does not require a published pip, npm, or Go package. Those load tests link the built extension directly.
 
-## REQ-19
-
-- **TC-45** Every Chunk row has the Document's `doc_id`, a `start`, an `end`, and a `heading_path`. `start` and `end` follow the format's offset rule.
-- **TC-46** Plain text, Markdown, and HTML Chunks have `meta_json` NULL. A DoclingDocument Chunk has the object from REQ-20.
-
 ## REQ-20
 
 - **TC-47** A Docling Chunk's `meta_json` is a JSON object with the keys `page`, `section`, and `element`. `page` is the element's page number, or NULL when the element has none. `section` is the section title, or NULL. `element` is the Docling reference, such as `#/texts/3`.
@@ -131,28 +91,6 @@ Unless a case says otherwise:
 
 - **TC-50** `docs_vec.rowid` and `docs_fts.rowid` equal `docs_chunk_rows.chunk_id` for every Chunk.
 - **TC-51** A query that joins `docs_vec` to `docs_chunk_rows` and `docs_documents` on those ids returns the chunk text, the Source, and `start` and `end`. The join includes `WHERE embedding MATCH ?` with a vector BLOB from REQ-69.
-
-## REQ-22
-
-- **TC-52** The default Cargo feature embeds the built-in Model with `include_bytes!`. A Model2Vec file loads through `model2vec-rs`. A transformer file loads through candle.
-- **TC-53** Building with `--no-default-features` omits that embedded file.
-
-## REQ-23
-
-- **TC-54** A build can take a model path from an environment variable and compile that file in, with the default Model feature off.
-- **TC-55** That build's `ragite_list_models()` row uses the human-readable name and the revision the provider supplied. Embedding uses the query prefix and the passage prefix the provider supplied.
-
-## REQ-24
-
-- **TC-56** `CREATE VIRTUAL TABLE docs USING ragite(model='/tmp/weights.bin')` fails, and so does `model='https://example.com/weights.bin'`.
-- **TC-57** `ragite_embed_model` of that path, and of that URL, fails.
-
-## REQ-25
-
-- **TC-58** After `CREATE`, `ragite_table_model('docs')` stays the same technical identifier across `INSERT` and `UPDATE`. There is no statement that re-embeds `docs` onto another Model.
-- **TC-59** With an extension build that does not contain the stored Model, `SELECT text, source, format, hash FROM docs` still returns the stored rows, and `SELECT chunk, start, end FROM docs_chunks` still returns the stored Chunks.
-- **TC-60** With that build, `INSERT`, `UPDATE` of text or format, `MATCH`, and `ragite_embed('docs', 'hello', 'query')` fail.
-- **TC-61** Copying onto another Model is `CREATE` of a new table with the other build's technical identifier, `INSERT` of the stored text, source, format, and hash, then `DROP TABLE docs`. The new table assigns new `doc_id` values. `DROP TABLE docs` also drops `docs_chunks`, `docs_documents`, `docs_chunk_rows`, `docs_vec`, and `docs_fts`.
 
 ## REQ-26
 
@@ -191,18 +129,6 @@ Unless a case says otherwise:
 - **TC-79** For `text/plain` and `text/markdown`, the chunk text equals the stored scalars from `start` to `end`.
 - **TC-80** For `text/html`, `start` and `end` mark the span of stored HTML that produced the piece. The chunk text is the visible text, except for a comment, whose text and span follow REQ-79.
 - **TC-81** For a DoclingDocument, the offsets follow TC-48.
-
-## REQ-32
-
-- **TC-82** `format` is stored on the Document. `docs_chunks` has no `format` column.
-- **TC-83** An `INSERT` that omits `format` stores `text/plain` when the text is `# heading`, when it is `<p>hi</p>`, and when it is a DoclingDocument JSON object.
-- **TC-84** The four accepted types are stored. `application/json`, `text/csv`, and `text/html; charset=utf-8` fail.
-
-## REQ-33
-
-- **TC-85** `CREATE` and `INSERT` take no chunk size. `CREATE VIRTUAL TABLE docs USING ragite(chunk_size=100)` fails and leaves no table.
-- **TC-86** A Chunk's text does not contain scalars from the next section. Overlap scalars stay inside the section that was split.
-- **TC-87** Once `L` is recorded, a paragraph, fenced block, indented block, or Docling item longer than `L` becomes more than one Chunk. A heading or an HTML comment longer than `L` stays one Chunk. A split with no whitespace follows TC-200. A split on a word boundary follows TC-284.
 
 ## REQ-34
 
@@ -269,22 +195,6 @@ Unless a case says otherwise:
 - **TC-118** `ragite_embed` and `ragite_embed_model` of `''` fail and return no BLOB.
 - **TC-119** Both functions of `'   '` return a float32 BLOB of the length in REQ-69.
 
-## REQ-45
-
-- **TC-120** The built-in Model's query prefix and passage prefix are the strings shipped with that Model, and either string may be empty. They are not columns in `docs_documents` or `docs_chunk_rows`.
-- **TC-121** `CREATE VIRTUAL TABLE docs USING ragite(query_prefix='query: ', passage_prefix='passage: ')` fails and leaves no table.
-- **TC-122** Stored chunk text equals the inserted slice. It does not grow a prefix. `ragite_embed` applies the prefix for the role after it receives the text argument.
-- **TC-123** The vector stored for a Chunk equals `ragite_embed('docs', chunk_text, 'passage')`. The query vector used by `MATCH` equals `ragite_embed_model(technical_id, query_text, 'query')`.
-- **TC-124** `ragite_embed` and `ragite_embed_model` without a role fail. The role `document`, the role `Query`, and the role `''` fail. The error includes the offending role when one was supplied.
-
-## REQ-46
-
-- **TC-125** `list_models()` and `get_default_model()` return one description: a human-readable name and a technical identifier `name@revision`. In SQL, `ragite_list_models()` returns one row with columns `name` and `technical_id`, and `ragite_default_model()` returns that same row.
-- **TC-126** For a Hugging Face Model, `revision` is the full commit SHA of the compiled weights: 40 hexadecimal characters. For a build-time Model, `revision` is the revision the provider supplied. The caller does not pass a separate revision argument.
-- **TC-127** `CREATE` with `model` set to the `technical_id` from `ragite_default_model()` succeeds. `CREATE` with only the name portion, without `@revision`, fails.
-- **TC-128** The word `default` is rejected by `CREATE` and by `ragite_embed_model`. The value stored on the Table is the `technical_id`.
-- **TC-129** An extension built with the same model name and a different revision does not `INSERT` or `MATCH` against a Table that stores the old `technical_id`. `SELECT` of stored columns still returns the rows.
-
 ## REQ-47
 
 - **TC-130** On a connection where the extension is loaded and no RAGite table exists, `ragite_list_models()` and `ragite_default_model()` return the built-in Model.
@@ -330,15 +240,6 @@ Unless a case says otherwise:
 - **TC-239** A group is not a Chunk. Its children are emitted in child order.
 - **TC-240** A content item that is in neither the body tree nor the furniture tree adds no Chunk. An item that the walk can reach twice is still emitted once.
 
-## REQ-53
-
-- **TC-151** Format `application/vnd.docling.document+json` with text `not json` fails. The error says the text is not JSON and does not include the document text. No row is stored.
-- **TC-152** Text `[]`, and text `"DoclingDocument"`, fail. The error says the JSON value is not an object.
-- **TC-153** Text `{}` fails. The error says `schema_name` is missing.
-- **TC-154** Text `{"schema_name":"Other"}` fails. The error includes `Other`.
-- **TC-155** Text `{"schema_name":"DoclingDocument"}` succeeds and stores the Document when `body` and `furniture` are absent. Text `{"schema_name":"DoclingDocument","version":"9.9.9","extra":true}` also succeeds. The `version` string is not checked.
-- **TC-156** A stored DoclingDocument with no content items has no Chunks.
-
 ## REQ-54
 
 - **TC-157** A failed statement's SQLite error names the check that failed.
@@ -357,13 +258,6 @@ Unless a case says otherwise:
 - **TC-167** `<img alt="hidden"><p title="nope">Yes</p>` produces one Chunk, `Yes`.
 - **TC-263** `<div><em>a</em> b</div>` is one Chunk, `a b`. `<div>a</div>b` is two Chunks, `a` and `b`.
 - **TC-264** `<p title="a>b">c</p>` is one Chunk, `c`. The attribute value is not Chunk text.
-
-## REQ-56
-
-- **TC-168** Markdown `## Title` has path entry `Title`. Markdown `  ## Title ##` has a path entry that does not contain `#` or a line break, and the heading Chunk text remains the exact line.
-- **TC-169** For `# A` then `## B` then `body`, the path of the `A` heading is `[]`, the path of the `B` heading is `["A"]`, and the path of `body` is `["A","B"]`.
-- **TC-170** HTML path entries are the visible text of the headings. `<h1>A <em>B</em></h1>` contributes `A B`.
-- **TC-171** A Docling path entry is the section title as the document stores it.
 
 ## REQ-57
 
@@ -386,12 +280,6 @@ Unless a case says otherwise:
 - **TC-179** `a\r\n\r\nb` produces Chunks `a` and `b`. `a\n \nb` and `a\n\t\nb` produce Chunks `a` and `b`. A tab or space is a blank line only when it sits between two line endings.
 - **TC-180** `a\rb\n\nc` produces a Chunk `a\rb`. The stored Document text still contains the `\r`.
 
-## REQ-61
-
-- **TC-181** The BLOB in `docs_vec` for a Chunk equals the embedding of the passage prefix followed by that Chunk's text. The query vector for `MATCH` equals the embedding of the query prefix followed by the query text.
-- **TC-182** The FTS index of a Chunk matches that Chunk's text and does not match a token that appears only in a prefix, the heading path, or `meta_json`.
-- **TC-183** A body Chunk under a heading whose title is absent from the body is not an FTS hit for that title. A Docling Chunk is not an FTS hit for its `element` reference when that reference is absent from the item text.
-
 ## REQ-62
 
 - **TC-184** `CREATE VIRTUAL TABLE docs USING ragite` with no `model` argument stores the `technical_id` from `ragite_default_model()`.
@@ -411,12 +299,6 @@ Unless a case says otherwise:
 
 - **TC-190** `SELECT rowid, doc_id FROM docs` returns equal values. `SELECT rowid FROM docs_chunks` returns the Chunk id.
 - **TC-191** `SELECT chunk_id FROM docs` and `SELECT chunk_id FROM docs_chunks` fail. Neither surface declares `chunk_id`.
-
-## REQ-66
-
-- **TC-192** `docs_vec` is a sqlite-vec `vec0` table with `distance_metric=cosine` and `embedding float[dimension]`.
-- **TC-193** The vector ranking order is cosine distance order, closest first, among the Chunks that stay within `M`.
-- **TC-286** Once `M` is recorded, a test reads `M` from the vector-distance bullet in section 8.1. It does not hard-code a guess. For a `MATCH`: every returned Chunk that is not a full-text hit has cosine distance less than or equal to `M`. A Chunk with distance greater than `M` is returned only when it is a full-text hit. When every Chunk is farther than `M` and the full-text list is empty, `MATCH` returns no rows and does not fail. A Chunk whose text is the query is a vector hit. Its distance is 0 for this model. The caller has no argument that sets the distance. Two searches of the same table and query still return the same Scores when the stored Chunks are unchanged.
 
 ## REQ-67
 
@@ -575,31 +457,9 @@ Unless a case says otherwise:
 
 - **TC-266** A table with `num_rows` 3 and a `num_cols` that does not fit in a grid produces one Chunk, `A` followed by two empty rows, and does not panic. A table declared as 200000 by 200000 with one cell, and a single cell positioned at row 200000 and column 200000, each produce one Chunk, `A`. A 2 by 2 table with cells only at the two corners is still `A`, a tab, a newline, a tab, and `D`.
 
-## REQ-99
-
-- **TC-272** Once `D` is recorded, a Table holds `D` Documents whose text is the query and whose Source is `other`, and one Document whose text is that query followed by more words in the same paragraph and whose Source is `keep`. Each Document is one Chunk. An unfiltered `MATCH` on `docs` returns no row with Source `keep`. `WHERE docs MATCH` the query `AND source = 'keep'` returns that Document. Its Score equals the Score the same text receives for that query when it is the only Document in a Table. The same predicate on `docs_chunks` returns that Chunk and no Chunk whose Source is `other`, with that same Score.
-- **TC-273** A Table holds `D` Documents with Source `keep`, format `text/html`, and text equal to the query, and one Document with Source `keep`, format `text/plain`, and the query inside a longer paragraph. `MATCH` with `source = 'keep'` returns no row for the plain Document. `MATCH` with `source = 'keep' AND format = 'text/plain'` returns that Document, and its Score equals the Score of that text searched alone. `hash =` its stored hash returns it. `text =` its stored text returns it. `format = 'text/html' AND source = 'keep'` returns html Documents and no plain Document.
-- **TC-274** Extend the table from TC-272 with one more Document, Source `also`, built like `keep`. The unfiltered `MATCH` returns neither `keep` nor `also`. `doc_id =` the `keep` id returns that Document. `rowid =` that id returns it, and `EXPLAIN QUERY PLAN` reports `INDEX 1:`. `source IN ('keep', 'also')` returns both Documents. Each Score equals the Score that Document receives for the same query when the Table holds only those two.
-- **TC-275** A Table holds the `D` exact-query Documents from TC-272 and one Markdown Document `# Kept`, a blank line, then a paragraph that contains the query. The unfiltered `MATCH` on `docs_chunks` returns neither the heading Chunk nor the body Chunk. `chunk =` the body text returns the body Chunk. `start =` the body's start and `end =` the body's end returns it. `heading_path = '["Kept"]'` returns it. Those predicates name a different start, a different end, or `heading_path = '[]'` and return no body row. `doc_id =` the Markdown Document returns the body Chunk at the Score that text receives when searched alone, and may also return the heading Chunk, because a constraint on the Document keeps every Chunk of that Document. `rowid =` the body Chunk returns only that Chunk, at that Score. A Table built the same way with one DoclingDocument instead of the Markdown Document has a content Chunk the unfiltered `MATCH` omits. `meta_json =` that Chunk's stored object returns it. A different `meta_json` object returns no row.
-- **TC-281** On the table from TC-272, `source = 'missing'` with `MATCH` returns no row and does not fail. An empty `MATCH` with `source = 'keep'` returns no row. With no `MATCH`, `source = 'keep'` returns that Document.
-
-## REQ-100
-
-- **TC-277** On the table from TC-272, `MATCH AND score > 0` does not return the `keep` Document.
-
 ## REQ-101
 
 - **TC-278** On the table from TC-272, `LIMIT 1` returns one fused row, and that row's Score equals its Score in the same `MATCH` with no `LIMIT`. `LIMIT 1 OFFSET 1` returns the next fused row with that row's unlimited Score. `ORDER BY source` returns the same Documents as the `MATCH` without `ORDER BY`.
-
-## REQ-102
-
-- **TC-279** On the table from TC-272, an ordinary table `pages(path, project)` holds `('keep', 'wiki')`, `('x1', 'a')`, and `('x2', 'b')`. `docs` joined to `pages` on `path = source`, with `pages.project = 'wiki'` and `docs MATCH` the query, returns the `keep` Document. Its Score equals the Score that text receives when searched alone.
-- **TC-276** On the table from TC-279, `pages CROSS JOIN docs` on `docs.source = pages.path`, and `pages LEFT JOIN docs` on that same key with the `MATCH` in the `ON` clause, each return the `keep` Document at the Score from TC-279. `EXPLAIN QUERY PLAN` for the inner join reports `INDEX 1:2`. The same plan is reported after `CREATE INDEX` on `pages(project)`.
-- **TC-282** On the table from TC-279, joining `docs` to `pages` on `pages.project = 'wiki'` with no RAGite column in the join does not return the `keep` Document. The same `MATCH` with `pages.project = 'wiki'` in the `WHERE` clause and no join key does not return it either.
-
-## REQ-103
-
-- **TC-280** On the table from TC-272, `source LIKE 'keep%'`, `source != 'other'`, and `rowid > 0` do not return the `keep` Document.
 
 ## Documentation and setup
 
@@ -617,3 +477,302 @@ Unless a case says otherwise:
 - **TC-288** A database already holds two Documents, `Install the backup` and `café menu`. On a new connection, `PRAGMA query_only=ON` runs before `load_extension`. `SELECT` with no `MATCH` returns both Documents. `MATCH 'install'` and `MATCH 'cafe'` on `docs` and on `docs_chunks` return the same rows, in the same order, with the same Scores, as those statements on a connection that can write. `MATCH '***'` does not fail and returns the same rows as the writable connection.
 - **TC-289** The queries in TC-288, on a connection opened with `mode=ro`.
 - **TC-290** The queries in TC-288, on a connection opened with `immutable=1`.
+
+## REQ-106
+
+- **TC-291** A Rust program uses the host connection to create a Table, store a Document with chunks and embeddings, update it, delete it and search, without loading a SQLite extension.
+
+## REQ-107
+
+- **TC-292** A host table with item fields joins to the Ragite storage tables in the same SQLite file and returns the fields with the Document id and Chunk position.
+
+## REQ-108
+
+- **TC-293** Insert, update and delete preserve stable document ids, assign new chunk ids on rewrite, never reuse deleted ids, and every hit links to its Document and offsets.
+
+## REQ-109
+
+- **TC-294** A Rust host registers a custom chunker for a new MIME type while keeping the built-in cutters; a Document of the custom type and a Document of a built-in type are both stored and searchable.
+
+## REQ-110
+
+- **TC-295** A Rust host calls a built-in cutter through the public `ragite-chunking` API and stores the returned Chunks or wraps them in a custom chunker.
+
+## REQ-111
+
+- **TC-296** A Rust host supplies pre-cut Chunks longer than 512 Unicode scalars and with a different overlap; the boundaries, offsets, heading paths and metadata are stored, returned and searchable unchanged.
+
+## REQ-112
+
+- **TC-297** A search for a word that appears only in an item title finds a body Chunk; the returned chunk text and offsets stay the Chunk's own text and offsets.
+
+## REQ-113
+
+- **TC-298** Markdown, HTML and Docling Documents store and return their heading paths and metadata.
+
+## REQ-114
+
+- **TC-299** A build with the `potion-multilingual-128M` feature embeds and searches text in English, German, Spanish and Portuguese, and the Table reports that model's technical id.
+
+## REQ-115
+
+- **TC-300** A Table with the `potion-multilingual-128M` descriptor applies its recorded cutoff, and changing the model descriptor does not require editing the search logic.
+
+## REQ-116
+
+- **TC-301** Full-text searches in English, German, Spanish and Portuguese match case and diacritic variants and multi-token queries without stemming.
+
+## REQ-117
+
+- **TC-302** Hybrid search returns ranked hits with scores, chunk text, document id, offsets, heading path and metadata, and honours the caller limit without a network or model service.
+
+## REQ-118
+
+- **TC-303** Searches restricted by `sources`, `kinds`, `author`, `container`, `after` and `before` narrow before ranking; `sources`, `kinds`, `author` and `container` use equality or `IN`, and `after`/`before` use inclusive/exclusive ISO-8601 UTC dates.
+
+## REQ-119
+
+- **TC-304** A search returns chunk-level hits with document id, chunk id, offsets and score, and grouped document-level hits by document id with up to three best passages; the item score is its best chunk score.
+
+## REQ-120
+
+- **TC-305** Replacing a Document replaces its chunks, vectors and full-text rows in one transaction; deleting removes them; a failed statement or rollback leaves the previous state and no stale chunks.
+
+## REQ-121
+
+- **TC-306** Under WAL, several writer connections and readers run: SQLite serializes write transactions, searches see committed results only, no partial Document or corruption appears, and write contention is reported for retry.
+
+## REQ-122
+
+- **TC-307** Inserting `text/plain`, `text/markdown`, `text/html` and Docling JSON, including a Docling document without picture data, stores text only and no binary content.
+
+## REQ-123
+
+- **TC-308** Fixtures from `docling-serve` v1.43.0 (text PDF, scanned PDF, DOCX with headings and table) produce the expected chunks, heading paths, pages and element references; the schema version is recorded and an unknown version warns without failing.
+
+## REQ-124
+
+- **TC-309** Formats and caller-owned fields used by the later Rinnsale are stored and searched without changing the Ragite core.
+
+## REQ-125
+
+- **TC-310** Cargo metadata shows `ragite-chunking`, `ragite-embedding`, `ragite`, `ragite-models` and `ragite-sqlite`; `ragite-core` is absent; the extension exposes the virtual table and the Rust library exposes the Rust API over the shared engine.
+
+## REQ-126
+
+- **TC-311** Rust library calls use the host connection and transaction: Ragite does not open a database or commit/rollback, an error leaves rollback to the caller, host tables join on the same connection, and sqlite-vec is registered on that connection.
+
+## REQ-127
+
+- **TC-312** The four built-in formats are accepted; a registered custom MIME type is accepted and cut by its chunker; the extension rejects the custom type; an unregistered format and a format with parameters fail.
+
+## REQ-128
+
+- **TC-313** Built-in chunkers follow the built-in length, overlap and heading rules; caller-supplied Chunks are not constrained by those rules; a host may either use the registered chunker or supply Chunks directly.
+
+## REQ-129
+
+- **TC-314** Chunk rows expose `chunk`, `doc_id`, `source`, `start`, `end`, `heading_path`, `meta_json` and `score`, with `rowid` as Chunk id; `meta_json` is null or caller-supplied, or the Docling object; caller-supplied offsets are stored.
+
+## REQ-130
+
+- **TC-315** A Table is created with a model descriptor (id, dimension, cosine cutoff) that is immutable; several Tables in one database may have different descriptors; the engine stores and searches caller-supplied embeddings without model code; the extension reports built-in models available in the build and `ragite_table_model()` returns the stored model id.
+
+## REQ-131
+
+- **TC-316** Built-in embeddings use the model's query/passage prefixes; caller-supplied embeddings are stored as given with no prefix; a model descriptor carries no prefixes; `ragite_embed` and `ragite_embed_model` fail for a Table whose model descriptor has no built-in model code.
+
+## REQ-132
+
+- **TC-317** Vector search uses the Table's model-descriptor cosine cutoff instead of the section 8.1 value; the cutoff is fixed at Table creation and cannot be passed to a search or `MATCH`.
+
+## REQ-133
+
+- **TC-318** Title-only words find body Chunks; the returned chunk text is unchanged; `heading_path` starts with the item title; query text has no title; `meta_json` is not indexed; `ragite_embed` does not add title context.
+
+## REQ-134
+
+- **TC-319** A Docling `version` is recorded and an unknown version warns without failing; a Docling Chunk's heading path is the item title (when present) followed by Docling section titles.
+
+## REQ-135
+
+- **TC-320** The Rust search accepts the six filters and narrows before ranking; `sources`, `kinds`, `author` and `container` use equality or `IN`; `after` is inclusive and `before` exclusive ISO-8601 UTC; the extension keeps its SQL predicate rules.
+
+## REQ-136
+
+- **TC-321** A Rust host prepares chunks, computes embeddings outside SQLite, then stores the Document, chunks, embeddings and model descriptor in the host transaction; mismatched model id or dimension fails; store makes no network call; extension `INSERT`/`UPDATE` keeps built-in behavior.
+
+## REQ-137
+
+- **TC-322** Rust search takes optional `query_text` and optional `query_embedding` (model id + vector); mismatched model id fails; a caller-supplied-model Table requires an embedding; a built-in-model Table computes one from text; vector-only search works; neither text nor embedding fails.
+
+## REQ-138
+
+- **TC-323** The extension accepts only built-in chunkers and built-in models selected by features and rejects custom Rust chunkers and caller-supplied embeddings; the Rust library accepts them.
+
+## REQ-139
+
+- **TC-324** The Rust library uses the ordinary storage tables through the host connection while the extension exposes the virtual table on top; each Table has a `<name>_meta` table with its model descriptor, created with the Table and removed with it.
+
+## REQ-140
+
+- **TC-325** `ragite-chunking` exposes `Chunk`, `ChunkContext` and `Chunker`; the format registry lives in a host-created `ragite` context object and not in the database; the engine prepends the item title as the outermost heading path while the chunker returns paths without it.
+
+## REQ-141
+
+- **TC-326** Rust search accepts a caller SQL candidate query or predicate with bound parameters returning `doc_id` and uses that candidate set for both rankings before the depth cut; Ragite does not know the caller's item fields.
+
+## REQ-142
+
+- **TC-327** `ragite-embedding` contains the embedder trait, role and model descriptor types; `ragite` and `ragite-models` depend on it and not on each other.
+
+## REQ-143
+
+- **TC-328** `cargo metadata` shows `ragite-sqlite` has no default built-in model feature; the release/CI build enables a model feature explicitly.
+
+## REQ-144
+
+- **TC-329** Rust search exposes chunk-level hits (`doc_id`, `chunk_id`, `score`, `source`, text, `start`, `end`, `heading_path`, `meta_json`) and grouped document-level hits by `doc_id` with best score and best passages; both order by score, then `doc_id`, then `chunk_id`.
+
+## Outdated requirements
+
+### ~~REQ-1~~ **OUTDATED by REQ-125.**
+
+- **TC-1** Chunking, embedding, and search fusion live in a Rust library that does not depend on `libsqlite3-sys`.
+- **TC-2** The SQLite extension calls that library for chunking, embedding, and fusion.
+
+### ~~REQ-2~~ **OUTDATED by REQ-125.**
+
+- **TC-3** The distributed artifact is a loadable SQLite extension.
+- **TC-4** The extension's FFI is a thin layer on `libsqlite3-sys`.
+
+### ~~REQ-3~~ **OUTDATED by REQ-125.**
+
+- **TC-5** `CREATE VIRTUAL TABLE docs USING ragite` accepts `INSERT` and `SELECT`.
+
+### ~~REQ-7~~ **OUTDATED by REQ-127.**
+
+- **TC-11** A Document is accepted only when its media type is `text/plain`, `text/markdown`, `text/html`, or `application/vnd.docling.document+json`.
+
+### ~~REQ-15~~ **OUTDATED by REQ-132.**
+
+- **TC-25** On `docs` and on `docs_chunks`, a `MATCH` query embeds the query and returns fused rows. `LIMIT` reduces how many of those rows come back. Each row it returns keeps the Score that row has in the same query without `LIMIT`.
+- **TC-26** The fused Score uses Reciprocal Rank Fusion with k = 60 and equal weights. A test of the fusion function with known ranks matches `1/(60+rank)` summed across the lists the Chunk appears in.
+- **TC-27** The caller has no argument for weights, for k, or for candidate depth. Two searches of the same table and query produce the same Scores when the stored Chunks are unchanged.
+- **TC-28** A Chunk that is present in only one of the two ranked lists still receives a Score and can appear in the result.
+- **TC-29** `MATCH` on `docs` returns one row per Document. That row's Score is the Score of the Document's best Chunk, including when the Document has several Chunks with lower Scores.
+- **TC-30** `MATCH` on `docs_chunks` returns one row per fused Chunk.
+- **TC-31** A `SELECT` without `MATCH` has `score` NULL on both surfaces.
+- **TC-32** Once `D` is recorded, each list contributes at most `D` Chunks, and both lists use that same `D`.
+
+### ~~REQ-16~~ **OUTDATED by REQ-129.**
+
+- **TC-33** `docs_chunks` exposes `chunk`, `doc_id`, `source`, `start`, `end`, `heading_path`, `meta_json`, and `score`.
+- **TC-34** `heading_path` is a JSON array of strings, outermost first.
+- **TC-35** A plain-text Chunk has `heading_path` `[]`. A Chunk whose format is not a DoclingDocument has `meta_json` NULL.
+- **TC-258** `heading_path_json` of an empty path is `[]`. Titles `A` then `B` encode as `["A","B"]`. A title `say "hi"` encodes as `["say \"hi\""]`.
+
+### ~~REQ-19~~ **OUTDATED by REQ-129.**
+
+- **TC-45** Every Chunk row has the Document's `doc_id`, a `start`, an `end`, and a `heading_path`. `start` and `end` follow the format's offset rule.
+- **TC-46** Plain text, Markdown, and HTML Chunks have `meta_json` NULL. A DoclingDocument Chunk has the object from REQ-20.
+
+### ~~REQ-22~~ **OUTDATED by REQ-130.**
+
+- **TC-52** The default Cargo feature embeds the built-in Model with `include_bytes!`. A Model2Vec file loads through `model2vec-rs`. A transformer file loads through candle.
+- **TC-53** Building with `--no-default-features` omits that embedded file.
+
+### ~~REQ-23~~ **OUTDATED by REQ-130.**
+
+- **TC-54** A build can take a model path from an environment variable and compile that file in, with the default Model feature off.
+- **TC-55** That build's `ragite_list_models()` row uses the human-readable name and the revision the provider supplied. Embedding uses the query prefix and the passage prefix the provider supplied.
+
+### ~~REQ-24~~ **OUTDATED by REQ-130.**
+
+- **TC-56** `CREATE VIRTUAL TABLE docs USING ragite(model='/tmp/weights.bin')` fails, and so does `model='https://example.com/weights.bin'`.
+- **TC-57** `ragite_embed_model` of that path, and of that URL, fails.
+
+### ~~REQ-25~~ **OUTDATED by REQ-130.**
+
+- **TC-58** After `CREATE`, `ragite_table_model('docs')` stays the same technical identifier across `INSERT` and `UPDATE`. There is no statement that re-embeds `docs` onto another Model.
+- **TC-59** With an extension build that does not contain the stored Model, `SELECT text, source, format, hash FROM docs` still returns the stored rows, and `SELECT chunk, start, end FROM docs_chunks` still returns the stored Chunks.
+- **TC-60** With that build, `INSERT`, `UPDATE` of text or format, `MATCH`, and `ragite_embed('docs', 'hello', 'query')` fail.
+- **TC-61** Copying onto another Model is `CREATE` of a new table with the other build's technical identifier, `INSERT` of the stored text, source, format, and hash, then `DROP TABLE docs`. The new table assigns new `doc_id` values. `DROP TABLE docs` also drops `docs_chunks`, `docs_documents`, `docs_chunk_rows`, `docs_vec`, and `docs_fts`.
+
+### ~~REQ-32~~ **OUTDATED by REQ-127.**
+
+- **TC-82** `format` is stored on the Document. `docs_chunks` has no `format` column.
+- **TC-83** An `INSERT` that omits `format` stores `text/plain` when the text is `# heading`, when it is `<p>hi</p>`, and when it is a DoclingDocument JSON object.
+- **TC-84** The four accepted types are stored. `application/json`, `text/csv`, and `text/html; charset=utf-8` fail.
+
+### ~~REQ-33~~ **OUTDATED by REQ-128.**
+
+- **TC-85** `CREATE` and `INSERT` take no chunk size. `CREATE VIRTUAL TABLE docs USING ragite(chunk_size=100)` fails and leaves no table.
+- **TC-86** A Chunk's text does not contain scalars from the next section. Overlap scalars stay inside the section that was split.
+- **TC-87** Once `L` is recorded, a paragraph, fenced block, indented block, or Docling item longer than `L` becomes more than one Chunk. A heading or an HTML comment longer than `L` stays one Chunk. A split with no whitespace follows TC-200. A split on a word boundary follows TC-284.
+
+### ~~REQ-45~~ **OUTDATED by REQ-131.**
+
+- **TC-120** The built-in Model's query prefix and passage prefix are the strings shipped with that Model, and either string may be empty. They are not columns in `docs_documents` or `docs_chunk_rows`.
+- **TC-121** `CREATE VIRTUAL TABLE docs USING ragite(query_prefix='query: ', passage_prefix='passage: ')` fails and leaves no table.
+- **TC-122** Stored chunk text equals the inserted slice. It does not grow a prefix. `ragite_embed` applies the prefix for the role after it receives the text argument.
+- **TC-123** The vector stored for a Chunk equals `ragite_embed('docs', chunk_text, 'passage')`. The query vector used by `MATCH` equals `ragite_embed_model(technical_id, query_text, 'query')`.
+- **TC-124** `ragite_embed` and `ragite_embed_model` without a role fail. The role `document`, the role `Query`, and the role `''` fail. The error includes the offending role when one was supplied.
+
+### ~~REQ-46~~ **OUTDATED by REQ-130.**
+
+- **TC-125** `list_models()` and `get_default_model()` return one description: a human-readable name and a technical identifier `name@revision`. In SQL, `ragite_list_models()` returns one row with columns `name` and `technical_id`, and `ragite_default_model()` returns that same row.
+- **TC-126** For a Hugging Face Model, `revision` is the full commit SHA of the compiled weights: 40 hexadecimal characters. For a build-time Model, `revision` is the revision the provider supplied. The caller does not pass a separate revision argument.
+- **TC-127** `CREATE` with `model` set to the `technical_id` from `ragite_default_model()` succeeds. `CREATE` with only the name portion, without `@revision`, fails.
+- **TC-128** The word `default` is rejected by `CREATE` and by `ragite_embed_model`. The value stored on the Table is the `technical_id`.
+- **TC-129** An extension built with the same model name and a different revision does not `INSERT` or `MATCH` against a Table that stores the old `technical_id`. `SELECT` of stored columns still returns the rows.
+
+### ~~REQ-53~~ **OUTDATED by REQ-134.**
+
+- **TC-151** Format `application/vnd.docling.document+json` with text `not json` fails. The error says the text is not JSON and does not include the document text. No row is stored.
+- **TC-152** Text `[]`, and text `"DoclingDocument"`, fail. The error says the JSON value is not an object.
+- **TC-153** Text `{}` fails. The error says `schema_name` is missing.
+- **TC-154** Text `{"schema_name":"Other"}` fails. The error includes `Other`.
+- **TC-155** Text `{"schema_name":"DoclingDocument"}` succeeds and stores the Document when `body` and `furniture` are absent. Text `{"schema_name":"DoclingDocument","version":"9.9.9","extra":true}` also succeeds. The `version` string is not checked.
+- **TC-156** A stored DoclingDocument with no content items has no Chunks.
+
+### ~~REQ-56~~ **OUTDATED by REQ-134.**
+
+- **TC-168** Markdown `## Title` has path entry `Title`. Markdown `  ## Title ##` has a path entry that does not contain `#` or a line break, and the heading Chunk text remains the exact line.
+- **TC-169** For `# A` then `## B` then `body`, the path of the `A` heading is `[]`, the path of the `B` heading is `["A"]`, and the path of `body` is `["A","B"]`.
+- **TC-170** HTML path entries are the visible text of the headings. `<h1>A <em>B</em></h1>` contributes `A B`.
+- **TC-171** A Docling path entry is the section title as the document stores it.
+
+### ~~REQ-61~~ **OUTDATED by REQ-133.**
+
+- **TC-181** The BLOB in `docs_vec` for a Chunk equals the embedding of the passage prefix followed by that Chunk's text. The query vector for `MATCH` equals the embedding of the query prefix followed by the query text.
+- **TC-182** The FTS index of a Chunk matches that Chunk's text and does not match a token that appears only in a prefix, the heading path, or `meta_json`.
+- **TC-183** A body Chunk under a heading whose title is absent from the body is not an FTS hit for that title. A Docling Chunk is not an FTS hit for its `element` reference when that reference is absent from the item text.
+
+### ~~REQ-66~~ **OUTDATED by REQ-132.**
+
+- **TC-192** `docs_vec` is a sqlite-vec `vec0` table with `distance_metric=cosine` and `embedding float[dimension]`.
+- **TC-193** The vector ranking order is cosine distance order, closest first, among the Chunks that stay within `M`.
+- **TC-286** Once `M` is recorded, a test reads `M` from the vector-distance bullet in section 8.1. It does not hard-code a guess. For a `MATCH`: every returned Chunk that is not a full-text hit has cosine distance less than or equal to `M`. A Chunk with distance greater than `M` is returned only when it is a full-text hit. When every Chunk is farther than `M` and the full-text list is empty, `MATCH` returns no rows and does not fail. A Chunk whose text is the query is a vector hit. Its distance is 0 for this model. The caller has no argument that sets the distance. Two searches of the same table and query still return the same Scores when the stored Chunks are unchanged.
+
+### ~~REQ-99~~ **OUTDATED by REQ-135.**
+
+- **TC-272** Once `D` is recorded, a Table holds `D` Documents whose text is the query and whose Source is `other`, and one Document whose text is that query followed by more words in the same paragraph and whose Source is `keep`. Each Document is one Chunk. An unfiltered `MATCH` on `docs` returns no row with Source `keep`. `WHERE docs MATCH` the query `AND source = 'keep'` returns that Document. Its Score equals the Score the same text receives for that query when it is the only Document in a Table. The same predicate on `docs_chunks` returns that Chunk and no Chunk whose Source is `other`, with that same Score.
+- **TC-273** A Table holds `D` Documents with Source `keep`, format `text/html`, and text equal to the query, and one Document with Source `keep`, format `text/plain`, and the query inside a longer paragraph. `MATCH` with `source = 'keep'` returns no row for the plain Document. `MATCH` with `source = 'keep' AND format = 'text/plain'` returns that Document, and its Score equals the Score of that text searched alone. `hash =` its stored hash returns it. `text =` its stored text returns it. `format = 'text/html' AND source = 'keep'` returns html Documents and no plain Document.
+- **TC-274** Extend the table from TC-272 with one more Document, Source `also`, built like `keep`. The unfiltered `MATCH` returns neither `keep` nor `also`. `doc_id =` the `keep` id returns that Document. `rowid =` that id returns it, and `EXPLAIN QUERY PLAN` reports `INDEX 1:`. `source IN ('keep', 'also')` returns both Documents. Each Score equals the Score that Document receives for the same query when the Table holds only those two.
+- **TC-275** A Table holds the `D` exact-query Documents from TC-272 and one Markdown Document `# Kept`, a blank line, then a paragraph that contains the query. The unfiltered `MATCH` on `docs_chunks` returns neither the heading Chunk nor the body Chunk. `chunk =` the body text returns the body Chunk. `start =` the body's start and `end =` the body's end returns it. `heading_path = '["Kept"]'` returns it. Those predicates name a different start, a different end, or `heading_path = '[]'` and return no body row. `doc_id =` the Markdown Document returns the body Chunk at the Score that text receives when searched alone, and may also return the heading Chunk, because a constraint on the Document keeps every Chunk of that Document. `rowid =` the body Chunk returns only that Chunk, at that Score. A Table built the same way with one DoclingDocument instead of the Markdown Document has a content Chunk the unfiltered `MATCH` omits. `meta_json =` that Chunk's stored object returns it. A different `meta_json` object returns no row.
+- **TC-281** On the table from TC-272, `source = 'missing'` with `MATCH` returns no row and does not fail. An empty `MATCH` with `source = 'keep'` returns no row. With no `MATCH`, `source = 'keep'` returns that Document.
+
+### ~~REQ-100~~ **OUTDATED by REQ-132.**
+
+- **TC-277** On the table from TC-272, `MATCH AND score > 0` does not return the `keep` Document.
+
+### ~~REQ-102~~ **OUTDATED by REQ-135.**
+
+- **TC-279** On the table from TC-272, an ordinary table `pages(path, project)` holds `('keep', 'wiki')`, `('x1', 'a')`, and `('x2', 'b')`. `docs` joined to `pages` on `path = source`, with `pages.project = 'wiki'` and `docs MATCH` the query, returns the `keep` Document. Its Score equals the Score that text receives when searched alone.
+- **TC-276** On the table from TC-279, `pages CROSS JOIN docs` on `docs.source = pages.path`, and `pages LEFT JOIN docs` on that same key with the `MATCH` in the `ON` clause, each return the `keep` Document at the Score from TC-279. `EXPLAIN QUERY PLAN` for the inner join reports `INDEX 1:2`. The same plan is reported after `CREATE INDEX` on `pages(project)`.
+- **TC-282** On the table from TC-279, joining `docs` to `pages` on `pages.project = 'wiki'` with no RAGite column in the join does not return the `keep` Document. The same `MATCH` with `pages.project = 'wiki'` in the `WHERE` clause and no join key does not return it either.
+
+### ~~REQ-103~~ **OUTDATED by REQ-135.**
+
+- **TC-280** On the table from TC-272, `source LIKE 'keep%'`, `source != 'other'`, and `rowid > 0` do not return the `keep` Document.

@@ -1024,6 +1024,17 @@ fn prepare_chunks(
             text: text.to_string(),
         })
         .map_err(|err| err.to_string())?;
+    // The chunker contract returns Chunks only, so read the Docling report for
+    // the schema version and its warnings. An unknown version warns and never
+    // fails the statement (REQ-134). Embedding the Chunks costs far more than
+    // reading the JSON a second time.
+    if format == "application/vnd.docling.document+json"
+        && let Ok(document) = ragite::read_docling(text)
+    {
+        for warning in &document.warnings {
+            eprintln!("warning: {warning}");
+        }
+    }
     let mut vectors = Vec::with_capacity(chunks.len());
     for chunk in &chunks {
         let indexed = embedding_text(&chunk.heading_path, &chunk.text);

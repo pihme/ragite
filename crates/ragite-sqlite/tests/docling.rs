@@ -5,6 +5,20 @@ mod common;
 use common::{cell, err, ok};
 use serde_json::{Value, json};
 
+/// Real `docling-serve` v1.43.0 output; see the fixture README.
+const TEXT_PDF: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../tests/fixtures/docling-v1.43.0/text-pdf.docling.json"
+));
+const SCANNED_PDF: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../tests/fixtures/docling-v1.43.0/scanned-pdf.docling.json"
+));
+const DOCX: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../tests/fixtures/docling-v1.43.0/docx-headings-table.docling.json"
+));
+
 fn insert(text: &str, source: &str) -> String {
     let text = text.replace('\'', "''");
     format!(
@@ -413,4 +427,175 @@ fn tc_241_sibling_section_header_is_stored_on_the_following_chunk() {
         cell(&rows, 1, "meta_json"),
         r##"{"page":null,"section":"ABSTRACT","element":"#/texts/1"}"##
     );
+}
+
+#[test]
+fn tc_308_v143_fixtures_store_pages_paths_and_element_refs() {
+    let rows = ok(&format!(
+        "CREATE VIRTUAL TABLE docs USING ragite;
+         {}{}{}
+         SELECT d.source AS source, c.chunk AS chunk, c.start AS start, c.\"end\" AS end_at,
+                c.heading_path AS heading_path, c.meta_json AS meta_json
+         FROM docs_chunks c JOIN docs d ON d.doc_id = c.doc_id
+         ORDER BY d.doc_id, c.rowid;",
+        insert(TEXT_PDF, "text-pdf"),
+        insert(SCANNED_PDF, "scanned-pdf"),
+        insert(DOCX, "docx"),
+    ));
+
+    let text = rows_for(&rows, "text-pdf");
+    assert_eq!(text.len(), 9);
+    assert_eq!(text[0]["chunk"], "Field Survey Report");
+    assert_eq!(text[0]["heading_path"], "[]");
+    assert_eq!(
+        text[0]["meta_json"],
+        r##"{"page":1,"section":null,"element":"#/texts/0"}"##
+    );
+    assert_eq!(text[1]["chunk"], "Overview");
+    assert_eq!(text[1]["heading_path"], "[]");
+    assert_eq!(
+        text[1]["meta_json"],
+        r##"{"page":1,"section":null,"element":"#/texts/1"}"##
+    );
+    assert_eq!(
+        text[2]["heading_path"], r#"["Overview"]"#,
+        "a flat level-1 PDF header fills only the Chunks below it"
+    );
+    assert_eq!(
+        text[2]["meta_json"],
+        r##"{"page":1,"section":"Overview","element":"#/texts/2"}"##
+    );
+    assert_eq!(text[4]["heading_path"], r#"["Findings"]"#);
+    assert_eq!(
+        text[5]["meta_json"],
+        r##"{"page":2,"section":null,"element":"#/texts/5"}"##
+    );
+    assert_eq!(
+        text[8]["chunk"],
+        "Send a copy of the site photographs to the mapping group."
+    );
+    assert_eq!(text[8]["heading_path"], r#"["Recommendations"]"#);
+    assert_eq!(
+        text[8]["meta_json"],
+        r##"{"page":2,"section":"Recommendations","element":"#/texts/8"}"##
+    );
+
+    let scanned = rows_for(&rows, "scanned-pdf");
+    assert_eq!(scanned.len(), 1);
+    assert_eq!(
+        scanned[0]["chunk"],
+        "SCANNED FIELD MEMO Water levels at the eastern station rose after the rain. Check the \
+         gauge again on Monday morning."
+    );
+    assert_eq!(scanned[0]["start"], 0);
+    assert_eq!(scanned[0]["end_at"], 116);
+    assert_eq!(scanned[0]["heading_path"], "[]");
+    assert_eq!(
+        scanned[0]["meta_json"],
+        r##"{"page":1,"section":null,"element":"#/texts/0"}"##
+    );
+
+    let docx = rows_for(&rows, "docx");
+    assert_eq!(docx.len(), 9);
+    assert_eq!(docx[0]["chunk"], "Field Operations Handbook");
+    assert_eq!(docx[0]["heading_path"], "[]");
+    assert_eq!(
+        docx[0]["meta_json"],
+        r##"{"page":null,"section":null,"element":"#/texts/0"}"##
+    );
+    assert_eq!(
+        docx[4]["heading_path"],
+        r#"["Field Operations Handbook","Overview","Equipment"]"#
+    );
+    assert_eq!(
+        docx[4]["meta_json"],
+        r##"{"page":null,"section":"Equipment","element":"#/texts/4"}"##
+    );
+    assert_eq!(
+        docx[7]["chunk"],
+        "Instrument\tUnit\nRain gauge\tmillimetres\nThermometer\tdegrees Celsius"
+    );
+    assert_eq!(docx[7]["start"], 0);
+    assert_eq!(docx[7]["end_at"], 66);
+    assert_eq!(
+        docx[7]["heading_path"],
+        r#"["Field Operations Handbook","Measurements"]"#
+    );
+    assert_eq!(
+        docx[7]["meta_json"],
+        r##"{"page":null,"section":"Measurements","element":"#/tables/0"}"##
+    );
+    assert_eq!(
+        docx[8]["meta_json"],
+        r##"{"page":null,"section":"Measurements","element":"#/texts/7"}"##
+    );
+}
+
+#[test]
+fn tc_308_known_v143_fixtures_do_not_warn() {
+    let out = common::sql(&format!(
+        "CREATE VIRTUAL TABLE docs USING ragite;
+         {}
+         SELECT count(*) AS n FROM docs_chunk_rows;",
+        insert(SCANNED_PDF, "scanned")
+    ));
+    assert!(out.status, "{}", out.stderr);
+    assert!(
+        !out.stderr.contains("unknown Docling schema version"),
+        "{}",
+        out.stderr
+    );
+    assert_eq!(cell(&common::parse_json(&out.stdout), 0, "n"), "1");
+}
+
+#[test]
+fn tc_319_unknown_docling_version_warns_and_the_statement_succeeds() {
+    let unknown = SCANNED_PDF.replacen("\"version\": \"1.13.0\"", "\"version\": \"9.9.9\"", 1);
+    let out = common::sql(&format!(
+        "CREATE VIRTUAL TABLE docs USING ragite;
+         {}
+         SELECT c.chunk AS chunk, c.meta_json AS meta_json FROM docs_chunks c ORDER BY c.rowid;",
+        insert(&unknown, "unknown-version")
+    ));
+    assert!(out.status, "{}", out.stderr);
+    assert!(
+        out.stderr
+            .contains("warning: unknown Docling schema version 9.9.9"),
+        "{}",
+        out.stderr
+    );
+    assert_eq!(
+        out.stderr
+            .matches("warning: unknown Docling schema version")
+            .count(),
+        1,
+        "one warning for one insert: {}",
+        out.stderr
+    );
+    let rows = common::parse_json(&out.stdout);
+    assert_eq!(
+        cell(&rows, 0, "chunk"),
+        "SCANNED FIELD MEMO Water levels at the eastern station rose after the rain. Check the \
+         gauge again on Monday morning."
+    );
+    assert_eq!(
+        cell(&rows, 0, "meta_json"),
+        r##"{"page":1,"section":null,"element":"#/texts/0"}"##
+    );
+
+    // A newer schema is still accepted and stored.
+    let newer = SCANNED_PDF.replacen("\"version\": \"1.13.0\"", "\"version\": \"2.0.0\"", 1);
+    let out = common::sql(&format!(
+        "CREATE VIRTUAL TABLE docs USING ragite;
+         {}
+         SELECT count(*) AS n FROM docs_chunk_rows;",
+        insert(&newer, "newer")
+    ));
+    assert!(out.status, "{}", out.stderr);
+    assert!(
+        out.stderr.contains("unknown Docling schema version 2.0.0"),
+        "{}",
+        out.stderr
+    );
+    assert_eq!(cell(&common::parse_json(&out.stdout), 0, "n"), "1");
 }

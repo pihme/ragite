@@ -1449,6 +1449,84 @@ fn tc_296_tc_313_tc_314_pre_cut_chunks_keep_boundaries_offsets_paths_and_metadat
     assert!(hits.is_empty(), "meta_json must not be full-text indexed");
 }
 
+/// The DOCX fixture from `docling-serve` v1.43.0; see the fixture README.
+const DOCLING_DOCX: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../tests/fixtures/docling-v1.43.0/docx-headings-table.docling.json"
+));
+
+#[test]
+fn tc_133_tc_319_docling_item_title_sits_above_the_document_headings() {
+    let context = Context::new();
+    let titled = context
+        .prepare(&chunk_context(
+            "application/vnd.docling.document+json",
+            DOCLING_DOCX,
+            Some("Quarterly Procedure"),
+        ))
+        .unwrap();
+    assert_eq!(titled.len(), 9);
+    assert_eq!(
+        titled[0].heading_path,
+        vec!["Quarterly Procedure".to_string()],
+        "the title item itself has only the item title above it"
+    );
+    assert_eq!(
+        titled[1].heading_path,
+        vec![
+            "Quarterly Procedure".to_string(),
+            "Field Operations Handbook".to_string()
+        ],
+        "the item title is outermost, above Docling's own title"
+    );
+    assert_eq!(
+        titled[4].heading_path,
+        vec![
+            "Quarterly Procedure".to_string(),
+            "Field Operations Handbook".to_string(),
+            "Overview".to_string(),
+            "Equipment".to_string()
+        ]
+    );
+    assert_eq!(
+        titled[7].heading_path,
+        vec![
+            "Quarterly Procedure".to_string(),
+            "Field Operations Handbook".to_string(),
+            "Measurements".to_string()
+        ]
+    );
+    assert_eq!(
+        titled[7].embedding_text(),
+        "Quarterly Procedure\nField Operations Handbook\nMeasurements\n\
+         Instrument\tUnit\nRain gauge\tmillimetres\nThermometer\tdegrees Celsius"
+    );
+
+    // Without an item title the Docling headings stay outermost.
+    let untitled = context
+        .prepare(&chunk_context(
+            "application/vnd.docling.document+json",
+            DOCLING_DOCX,
+            None,
+        ))
+        .unwrap();
+    assert_eq!(
+        untitled[4].heading_path,
+        vec![
+            "Field Operations Handbook".to_string(),
+            "Overview".to_string(),
+            "Equipment".to_string()
+        ]
+    );
+    assert_eq!(
+        untitled[7].heading_path,
+        vec![
+            "Field Operations Handbook".to_string(),
+            "Measurements".to_string()
+        ]
+    );
+}
+
 #[test]
 fn tc_297_tc_318_tc_325_title_is_prepended_and_indexed_with_the_chunk() {
     let context = Context::new();

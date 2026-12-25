@@ -41,6 +41,22 @@ impl TestDb {
         Self { db }
     }
 
+    /// A second host connection to the same database file, for WAL tests.
+    fn open_file(path: &std::path::Path) -> Self {
+        let name = CString::new(path.to_str().expect("utf-8 path")).unwrap();
+        let mut db = ptr::null_mut();
+        let rc = unsafe {
+            ffi::sqlite3_open_v2(
+                name.as_ptr(),
+                &mut db,
+                ffi::SQLITE_OPEN_READWRITE | ffi::SQLITE_OPEN_CREATE,
+                ptr::null(),
+            )
+        };
+        assert_eq!(rc, SQLITE_OK, "open {}", path.display());
+        Self { db }
+    }
+
     fn conn(&self) -> Connection {
         unsafe { Connection::from_raw(self.db.cast::<c_void>()) }
     }
@@ -93,6 +109,49 @@ impl Drop for TestDb {
         unsafe {
             ffi::sqlite3_close_v2(self.db);
         }
+    }
+}
+
+/// A database file for one WAL test, removed together with its WAL files.
+///
+/// Each test uses its own name, so the suite can run more than one test at a
+/// time without sharing a database.
+struct TempDbFile {
+    path: std::path::PathBuf,
+}
+
+impl TempDbFile {
+    fn new(label: &str) -> Self {
+        let path = std::env::temp_dir().join(format!(
+            "ragite-wal-{label}-{}-{}.db",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .subsec_nanos()
+        ));
+        let file = Self { path };
+        file.remove_files();
+        file
+    }
+
+    fn path(&self) -> &std::path::Path {
+        &self.path
+    }
+
+    fn remove_files(&self) {
+        let _ = std::fs::remove_file(&self.path);
+        for suffix in ["-wal", "-shm"] {
+            let mut sibling = self.path.clone().into_os_string();
+            sibling.push(suffix);
+            let _ = std::fs::remove_file(std::path::PathBuf::from(sibling));
+        }
+    }
+}
+
+impl Drop for TempDbFile {
+    fn drop(&mut self) {
+        self.remove_files();
     }
 }
 
@@ -441,6 +500,250 @@ fn tc_311_failed_replace_leaves_rollback_to_the_host_and_previous_content_intact
     assert_eq!(db.chunk_positions("docs"), vec![(1, doc_id, 0, 5)]);
     assert_eq!(db.scalar_i64("SELECT count(*) FROM docs_vec"), 1);
     assert_eq!(db.scalar_i64("SELECT count(*) FROM docs_fts"), 1);
+}
+
+#[test]
+fn tc_306_a_second_writer_is_told_about_contention_and_retries_after_commit() {
+    let file = TempDbFile::new("busy");
+    let first = TestDb::open_file(file.path());
+    let second = TestDb::open_file(file.path());
+    // The documented setup: WAL, and a zero busy timeout so a host sees the
+    // contention instead of waiting inside SQLite (REQ-121).
+    first.exec("PRAGMA journal_mode=WAL");
+    first.exec("PRAGMA busy_timeout=0");
+    second.exec("PRAGMA busy_timeout=0");
+    assert_eq!(
+        first.scalar_text("PRAGMA journal_mode"),
+        Some("wal".to_string())
+    );
+    let conn = first.conn();
+    let table = create_table(&conn, "docs", &descriptor()).unwrap();
+    let chunks = [chunk("alpha", 0, 5, &[1.0, 0.0])];
+
+    first.exec("BEGIN IMMEDIATE");
+    let first_id = insert_document(&conn, &table, &doc("one.txt", "alpha"), &chunks).unwrap();
+
+    let other = second.conn();
+    let err = insert_document(&other, &table, &doc("two.txt", "alpha"), &chunks).unwrap_err();
+    assert!(matches!(err, Error::Busy(_)), "{err:?}");
+    assert!(err.to_string().contains("locked"), "{err}");
+    // The failed write left nothing behind on the second connection.
+    assert_eq!(second.scalar_i64("SELECT count(*) FROM docs_documents"), 0);
+    assert_eq!(second.scalar_i64("SELECT count(*) FROM docs_chunk_rows"), 0);
+
+    first.exec("COMMIT");
+    let second_id = insert_document(&other, &table, &doc("two.txt", "alpha"), &chunks).unwrap();
+    assert!(second_id > first_id, "{second_id} > {first_id}");
+    assert_eq!(second.scalar_i64("SELECT count(*) FROM docs_documents"), 2);
+}
+
+#[test]
+fn tc_306_searches_see_committed_documents_only_while_a_write_is_open() {
+    let file = TempDbFile::new("committed-only");
+    let writer = TestDb::open_file(file.path());
+    let reader = TestDb::open_file(file.path());
+    writer.exec("PRAGMA journal_mode=WAL");
+    reader.exec("PRAGMA busy_timeout=0");
+    let writer_conn = writer.conn();
+    let table = create_table(&writer_conn, "docs", &descriptor()).unwrap();
+    let committed = [chunk("gazelle alpha", 0, 13, &[1.0, 0.0])];
+    insert_document(
+        &writer_conn,
+        &table,
+        &doc("committed.txt", "gazelle alpha"),
+        &committed,
+    )
+    .unwrap();
+
+    writer.exec("BEGIN IMMEDIATE");
+    let pending = [chunk("gazelle pending", 0, 15, &[1.0, 0.0])];
+    insert_document(
+        &writer_conn,
+        &table,
+        &doc("pending.txt", "gazelle pending"),
+        &pending,
+    )
+    .unwrap();
+
+    // The reader is a separate connection: the open write transaction hides
+    // its uncommitted Document, and the search does not fail because it runs.
+    let reader_conn = reader.conn();
+    let reader_table = open_table(&reader_conn, "docs").unwrap();
+    let embedding = query("test-model@rev1", vec![1.0, 0.0]);
+    let request = SearchRequest {
+        query_text: Some("gazelle"),
+        query_embedding: Some(&embedding),
+        limit: None,
+        candidate_filter: None,
+    };
+    let hits = search_chunks(&reader_conn, &reader_table, &request).unwrap();
+    assert_eq!(hits.len(), 1, "{hits:?}");
+    assert_eq!(hits[0].source, "committed.txt");
+    assert_eq!(hits[0].chunk, "gazelle alpha");
+    assert_eq!(reader.scalar_i64("SELECT count(*) FROM docs_documents"), 1);
+    assert_eq!(reader.scalar_i64("SELECT count(*) FROM docs_chunk_rows"), 1);
+    assert_eq!(reader.scalar_i64("SELECT count(*) FROM docs_vec"), 1);
+    assert_eq!(reader.scalar_i64("SELECT count(*) FROM docs_fts"), 1);
+
+    writer.exec("COMMIT");
+    let hits = search_chunks(&reader_conn, &reader_table, &request).unwrap();
+    assert_eq!(hits.len(), 2, "{hits:?}");
+    let sources: Vec<&str> = hits.iter().map(|hit| hit.source.as_str()).collect();
+    assert!(sources.contains(&"pending.txt"), "{sources:?}");
+}
+
+#[test]
+fn tc_306_several_writer_connections_and_readers_run_under_wal() {
+    const WRITERS: usize = 3;
+    const PER_WRITER: usize = 4;
+    const READERS: usize = 2;
+    const READS: usize = 10;
+
+    let file = TempDbFile::new("writers");
+    let setup = TestDb::open_file(file.path());
+    setup.exec("PRAGMA journal_mode=WAL");
+    let setup_conn = setup.conn();
+    let table = create_table(&setup_conn, "docs", &descriptor()).unwrap();
+    let seed = [chunk("seed gazelle", 0, 12, &[0.0, 1.0])];
+    insert_document(&setup_conn, &table, &doc("seed.txt", "seed gazelle"), &seed).unwrap();
+    drop(setup);
+
+    let path = file.path().to_path_buf();
+    let mut threads = Vec::new();
+    for writer in 0..WRITERS {
+        let path = path.clone();
+        threads.push(std::thread::spawn(move || {
+            let db = TestDb::open_file(&path);
+            db.exec("PRAGMA busy_timeout=5000");
+            let conn = db.conn();
+            let table = open_table(&conn, "docs").unwrap();
+            let embedding = [1.0_f32, 0.0];
+            for item in 0..PER_WRITER {
+                let text = format!("writer {writer} item {item}");
+                let source = format!("w{writer}-{item}");
+                let chunks = [chunk(&text, 0, text.chars().count(), &embedding)];
+                let mut attempts = 0;
+                loop {
+                    match db.try_exec("BEGIN IMMEDIATE") {
+                        Ok(()) => {}
+                        Err(Error::Busy(_)) if attempts < 1000 => {
+                            attempts += 1;
+                            std::thread::yield_now();
+                            continue;
+                        }
+                        Err(err) => panic!("writer {writer} begin: {err}"),
+                    }
+                    match insert_document(&conn, &table, &doc(&source, &text), &chunks) {
+                        Ok(_) => {
+                            db.exec("COMMIT");
+                            break;
+                        }
+                        Err(Error::Busy(_)) if attempts < 1000 => {
+                            attempts += 1;
+                            let _ = db.try_exec("ROLLBACK");
+                            std::thread::yield_now();
+                        }
+                        Err(err) => panic!("writer {writer} insert: {err}"),
+                    }
+                }
+            }
+        }));
+    }
+    for reader in 0..READERS {
+        let path = path.clone();
+        threads.push(std::thread::spawn(move || {
+            let db = TestDb::open_file(&path);
+            db.exec("PRAGMA busy_timeout=5000");
+            let conn = db.conn();
+            let table = open_table(&conn, "docs").unwrap();
+            let embedding = query("test-model@rev1", vec![1.0, 0.0]);
+            let request = SearchRequest {
+                query_text: Some("writer"),
+                query_embedding: Some(&embedding),
+                limit: None,
+                candidate_filter: None,
+            };
+            for _ in 0..READS {
+                let hits = search_chunks(&conn, &table, &request)
+                    .unwrap_or_else(|err| panic!("reader {reader} search: {err:?}"));
+                for hit in hits {
+                    // Every hit is a whole committed Document: its Chunk text
+                    // and Source carry the same writer/item pair.
+                    let pair = hit
+                        .source
+                        .strip_prefix('w')
+                        .unwrap_or_else(|| panic!("reader {reader}: {}", hit.source));
+                    let (writer, item) = pair
+                        .split_once('-')
+                        .unwrap_or_else(|| panic!("reader {reader}: {}", hit.source));
+                    assert_eq!(
+                        hit.chunk,
+                        format!("writer {writer} item {item}"),
+                        "reader {reader}: partial Document {hit:?}"
+                    );
+                    assert_eq!(hit.end - hit.start, hit.chunk.chars().count() as i64);
+                }
+                std::thread::yield_now();
+            }
+        }));
+    }
+    for thread in threads {
+        thread.join().expect("thread panicked");
+    }
+
+    let db = TestDb::open_file(&path);
+    let conn = db.conn();
+    let table = open_table(&conn, "docs").unwrap();
+    let embedding = query("test-model@rev1", vec![1.0, 0.0]);
+    // A library call registers sqlite-vec on this host connection (REQ-126)
+    // before the integrity queries read the vector storage.
+    search_chunks(
+        &conn,
+        &table,
+        &SearchRequest {
+            query_text: Some("writer"),
+            query_embedding: Some(&embedding),
+            limit: None,
+            candidate_filter: None,
+        },
+    )
+    .unwrap();
+    let expected = (1 + WRITERS * PER_WRITER) as i64;
+    assert_eq!(
+        db.scalar_i64("SELECT count(*) FROM docs_documents"),
+        expected
+    );
+    assert_eq!(
+        db.scalar_i64("SELECT count(*) FROM docs_chunk_rows"),
+        expected
+    );
+    assert_eq!(db.scalar_i64("SELECT count(*) FROM docs_vec"), expected);
+    assert_eq!(db.scalar_i64("SELECT count(*) FROM docs_fts"), expected);
+    assert_eq!(
+        db.scalar_i64(
+            "SELECT count(*) FROM docs_documents d \
+             WHERE NOT EXISTS (SELECT 1 FROM docs_chunk_rows c WHERE c.doc_id = d.doc_id)"
+        ),
+        0,
+        "every Document keeps its Chunk"
+    );
+    assert_eq!(
+        db.scalar_i64(
+            "SELECT count(*) FROM docs_chunk_rows c \
+             WHERE NOT EXISTS (SELECT 1 FROM docs_documents d WHERE d.doc_id = c.doc_id)"
+        ),
+        0,
+        "no Chunk outlives its Document"
+    );
+    assert_eq!(
+        db.scalar_i64(
+            "SELECT count(*) FROM docs_chunk_rows c \
+             WHERE NOT EXISTS (SELECT 1 FROM docs_vec v WHERE v.rowid = c.chunk_id) \
+                OR NOT EXISTS (SELECT 1 FROM docs_fts f WHERE f.rowid = c.chunk_id)"
+        ),
+        0,
+        "every Chunk keeps its vector and full-text row"
+    );
 }
 
 #[test]

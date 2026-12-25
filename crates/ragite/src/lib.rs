@@ -29,6 +29,24 @@
 //! # Ok(())
 //! # }
 //! ```
+//! # Connections, transactions and concurrency
+//!
+//! The host opens SQLite and owns the journal mode, the connections and the
+//! transactions. For several writer connections and concurrent searches, use
+//! WAL and one connection per thread:
+//!
+//! ```text
+//! PRAGMA journal_mode=WAL;   -- once on the database file
+//! PRAGMA busy_timeout=5000;  -- per connection; 0 fails a blocked write at once
+//! ```
+//!
+//! SQLite serializes write transactions. A search reads committed state only
+//! and does not fail while another connection writes. Ragite never retries and
+//! sets no busy timeout: when a call cannot get the lock, it returns
+//! [`Error::Busy`], nothing from that call was committed, and the host retries
+//! the transaction (REQ-121). Begin a host transaction with `BEGIN IMMEDIATE`
+//! when it will write, so two writers do not upgrade a read transaction and
+//! abort each other.
 #![deny(missing_docs)]
 
 mod context;

@@ -21,6 +21,18 @@ pub fn errmsg(db: *mut sqlite3) -> String {
     }
 }
 
+/// Build a failure that keeps write contention distinguishable from other
+/// errors. A busy or locked result means nothing was committed and the host
+/// may retry the transaction (REQ-121); every other result is an ordinary SQL
+/// error.
+fn failure(db: *mut sqlite3, rc: c_int) -> Error {
+    if ffi::is_busy(rc) {
+        Error::Busy(errmsg(db))
+    } else {
+        Error::Sql(errmsg(db))
+    }
+}
+
 /// A prepared statement that is finalized on drop.
 pub struct Stmt {
     raw: *mut sqlite3_stmt,
@@ -41,7 +53,7 @@ impl Stmt {
         let rc =
             unsafe { ffi::sqlite3_prepare_v2(db, c_sql.as_ptr(), -1, &mut raw, ptr::null_mut()) };
         if rc != SQLITE_OK {
-            return Err(Error::Sql(errmsg(db)));
+            return Err(failure(db, rc));
         }
         Ok(Self { raw })
     }
@@ -104,9 +116,7 @@ impl Stmt {
         } else if rc == SQLITE_DONE {
             Ok(false)
         } else {
-            Err(Error::Sql(errmsg(unsafe {
-                ffi::sqlite3_db_handle(self.raw)
-            })))
+            Err(failure(unsafe { ffi::sqlite3_db_handle(self.raw) }, rc))
         }
     }
 
@@ -143,9 +153,7 @@ impl Stmt {
         if rc == SQLITE_OK {
             Ok(())
         } else {
-            Err(Error::Sql(errmsg(unsafe {
-                ffi::sqlite3_db_handle(self.raw)
-            })))
+            Err(failure(unsafe { ffi::sqlite3_db_handle(self.raw) }, rc))
         }
     }
 }

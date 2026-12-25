@@ -46,8 +46,8 @@ mod tests;
 pub use crate::context::Context;
 pub use crate::error::Error;
 pub use crate::search::{
-    ChunkHit, DocumentHit, FUSION_DEPTH, QueryEmbedding, SearchRequest, search_chunks,
-    search_documents,
+    CandidateFilter, CandidateSql, ChunkHit, DocumentHit, FUSION_DEPTH, QueryEmbedding,
+    SearchRequest, SqlParam, search_chunks, search_documents,
 };
 pub use crate::store::{
     ChunkInput, Document, delete_document, heading_path_json, insert_document, replace_document,

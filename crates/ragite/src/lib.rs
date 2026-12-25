@@ -47,7 +47,7 @@ pub use crate::context::Context;
 pub use crate::error::Error;
 pub use crate::search::{
     CandidateFilter, CandidateSql, ChunkHit, DocumentHit, FUSION_DEPTH, QueryEmbedding,
-    SearchRequest, SqlParam, search_chunks, search_chunks_with_embedder, search_documents,
+    SearchRequest, SqlParam, search_chunks, search_documents,
 };
 pub use crate::store::{
     ChunkInput, Document, delete_document, heading_path_json, insert_document, replace_document,
@@ -59,4 +59,4 @@ pub use ragite_chunking::{
     Chunk, ChunkContext, Chunker, DoclingChunker, HtmlChunker, MarkdownChunker, PlainChunker,
     chunk_docling, chunk_html, chunk_markdown, chunk_plain, embedding_text,
 };
-pub use ragite_embedding::{EmbedError, Embedder, ModelDescriptor, Role};
+pub use ragite_embedding::{Embedder, ModelDescriptor, Role};

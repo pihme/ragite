@@ -9,8 +9,6 @@
 
 use std::collections::{HashMap, HashSet};
 
-use ragite_embedding::{Embedder, Role};
-
 use crate::error::Error;
 use crate::sql::{Stmt, quote_ident};
 use crate::table::{Connection, Table};
@@ -151,37 +149,12 @@ struct FusedChunk {
 }
 
 /// Search a Table's Chunks with vector and full-text ranking fused.
-///
-/// The query embedding is supplied by the caller in `query_embedding`
-/// (REQ-137). Use [`search_chunks_with_embedder`] to let a built-in or
-/// host-supplied embedder compute the query embedding from `query_text`.
 pub fn search_chunks(
     conn: &Connection,
     table: &Table,
     request: &SearchRequest<'_>,
 ) -> Result<Vec<ChunkHit>, Error> {
-    let mut hits = search_all_chunks(conn, table, None, request)?;
-    if let Some(limit) = request.limit {
-        hits.truncate(limit);
-    }
-    Ok(hits)
-}
-
-/// Search a Table's Chunks using an [`Embedder`] for query text.
-///
-/// When `query_embedding` is present, it is used as given and the embedder is
-/// not called (REQ-131, REQ-137). Otherwise, `query_text` is embedded with
-/// [`Role::Query`] when the embedder's descriptor matches the Table's model id
-/// and dimension. The vector ranking always uses the cutoff recorded in the
-/// Table's descriptor (REQ-115, REQ-132). A Table with a caller-supplied model
-/// and no embedder still requires `query_embedding`.
-pub fn search_chunks_with_embedder(
-    conn: &Connection,
-    table: &Table,
-    embedder: &dyn Embedder,
-    request: &SearchRequest<'_>,
-) -> Result<Vec<ChunkHit>, Error> {
-    let mut hits = search_all_chunks(conn, table, Some(embedder), request)?;
+    let mut hits = search_all_chunks(conn, table, request)?;
     if let Some(limit) = request.limit {
         hits.truncate(limit);
     }
@@ -199,7 +172,7 @@ pub fn search_documents(
     table: &Table,
     request: &SearchRequest<'_>,
 ) -> Result<Vec<DocumentHit>, Error> {
-    let hits = search_all_chunks(conn, table, None, request)?;
+    let hits = search_all_chunks(conn, table, request)?;
     let mut groups: HashMap<i64, Vec<ChunkHit>> = HashMap::new();
     for hit in hits {
         let passages = groups.entry(hit.doc_id).or_default();
@@ -240,45 +213,20 @@ pub fn search_documents(
 fn search_all_chunks(
     conn: &Connection,
     table: &Table,
-    embedder: Option<&dyn Embedder>,
     request: &SearchRequest<'_>,
 ) -> Result<Vec<ChunkHit>, Error> {
-    let descriptor = table.descriptor();
-    let computed;
     let embedding = match request.query_embedding {
         Some(embedding) => embedding,
         None => {
-            let Some(text) = request.query_text else {
+            if request.query_text.is_none() {
                 return Err(Error::NoQuery);
-            };
-            let Some(embedder) = embedder else {
-                // A caller-supplied model has no model code in this crate, so
-                // the engine cannot compute an embedding from text (REQ-137).
-                return Err(Error::EmbeddingRequired);
-            };
-            let embedder_descriptor = embedder.descriptor();
-            if embedder_descriptor.id() != descriptor.id() {
-                return Err(Error::ModelMismatch {
-                    expected: descriptor.id().to_string(),
-                    got: embedder_descriptor.id().to_string(),
-                });
             }
-            if embedder_descriptor.dimension() != descriptor.dimension() {
-                return Err(Error::DimensionMismatch {
-                    expected: descriptor.dimension(),
-                    got: embedder_descriptor.dimension(),
-                });
-            }
-            let vector = embedder
-                .embed(text, Role::Query)
-                .map_err(|err| Error::Embedding(err.message().to_string()))?;
-            computed = QueryEmbedding {
-                model_id: descriptor.id().to_string(),
-                vector,
-            };
-            &computed
+            // No built-in model is registered in this crate, so the engine
+            // cannot compute a query embedding from text (REQ-137).
+            return Err(Error::EmbeddingRequired);
         }
     };
+    let descriptor = table.descriptor();
     if embedding.model_id != descriptor.id() {
         return Err(Error::ModelMismatch {
             expected: descriptor.id().to_string(),

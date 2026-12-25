@@ -35,7 +35,7 @@ fn tc_324_meta_descriptor_lives_with_the_ordinary_tables() {
         "256",
         "the selected potion-multilingual-128M model has 256 values"
     );
-    assert_eq!(cell(&rows, 0, "cutoff"), "1");
+    assert_eq!(cell(&rows, 0, "cutoff"), "1.0");
     for column in ["doc_id", "source", "text", "format", "hash"] {
         assert!(
             cell(&rows, 1, "cols").split(',').any(|name| name == column),

@@ -35,3 +35,13 @@ fn tc_327_embedder_trait_is_object_safe() {
         vec![0.0, 1.0]
     );
 }
+
+#[test]
+fn tc_327_embed_error_names_the_failed_check() {
+    let error = EmbedError::new("model failed to load");
+    assert_eq!(error.message(), "model failed to load");
+    assert_eq!(error.to_string(), "model failed to load");
+    let boxed: Box<dyn std::error::Error> = Box::new(error.clone());
+    assert_eq!(boxed.to_string(), "model failed to load");
+    assert_eq!(error, EmbedError::new("model failed to load"));
+}

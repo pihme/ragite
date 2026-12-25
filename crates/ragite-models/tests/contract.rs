@@ -58,7 +58,7 @@ fn tc_327_ragite_depends_on_ragite_embedding_not_ragite_models() {
 }
 
 #[test]
-fn tc_143_ragite_models_has_no_default_model_feature() {
+fn tc_328_ragite_models_has_no_default_model_feature() {
     let meta = workspace_metadata();
     let package = meta["packages"]
         .as_array()

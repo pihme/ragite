@@ -759,7 +759,7 @@ fn tc_303_tc_320_six_hausteich_filters_narrow_candidates_before_ranking() {
 fn tc_326_vector_ranking_is_restricted_before_the_depth_cut() {
     let db = TestDb::open();
     let conn = db.conn();
-    let wide = ModelDescriptor::new("test-model@rev1", 2, 2.5);
+    let wide = ModelDescriptor::new("test-model@rev1", 2, 2.0);
     let table = create_table(&conn, "docs", &wide).unwrap();
     db.exec("CREATE TABLE items(doc_id INTEGER PRIMARY KEY, source TEXT NOT NULL)");
     let count = FUSION_DEPTH + 5;

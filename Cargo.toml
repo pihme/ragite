@@ -1,6 +1,13 @@
 [workspace]
 resolver = "2"
-members = ["crates/ragite-core", "crates/ragite-sqlite"]
+members = [
+  "crates/ragite-core",
+  "crates/ragite-sqlite",
+  "crates/ragite-chunking",
+  "crates/ragite-embedding",
+  "crates/ragite",
+  "crates/ragite-models",
+]
 
 [workspace.package]
 edition = "2024"

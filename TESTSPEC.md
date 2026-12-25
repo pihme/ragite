@@ -532,7 +532,7 @@ Unless a case says otherwise:
 
 ## REQ-119
 
-- **TC-304** A search returns chunk-level hits with document id, chunk id, offsets and score, and the caller can group several Chunks of one Document into one hit with up to three best passages.
+- **TC-304** A search returns chunk-level hits with document id, chunk id, offsets and score, and grouped document-level hits by document id with up to three best passages; the item score is its best chunk score.
 
 ## REQ-120
 

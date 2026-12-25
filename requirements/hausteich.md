@@ -2,7 +2,7 @@
 
 Copied from [Hausteich RAGITE.md](https://github.com/pihme/hausteich/blob/main/RAGITE.md).
 
-Status: draft. This document records what Hausteich needs from its search and index core, RAGite. It will be consolidated into RAGite's [SPEC.md](../SPEC.md) later. Until then, RAGite's existing issues (#108, #117, #154, #155, #156, #157, #158) are informative only, and any RAGite requirement may be reopened.
+Status: consolidated. These requirements are recorded in RAGite's [SPEC.md](../SPEC.md) as REQ-106 through REQ-124; the shape decisions are REQ-125 through REQ-144. RAGite issues #108, #117, #156, #157 and #158 are closed; open issues are #154, #155, #168, #182 and #201.
 
 Source documents in Hausteich: [SPEC.md](https://github.com/pihme/hausteich/blob/main/SPEC.md) and [STACK.md](https://github.com/pihme/hausteich/blob/main/STACK.md).
 
@@ -61,12 +61,12 @@ Do not reopen.
 ### Model and languages
 
 **RAGITE-9: Multilingual model for the first cut**
-The first-cut embedding model is `potion-multilingual-128M` (MIT, 101 languages), covering English, German, Spanish and Portuguese. Embeddings are computed locally on the CPU. The model is chosen at build time, its technical id is stored with the table, and it is not downloaded at run time.
+The first-cut embedding model is the built-in `potion-multilingual-128M` (MIT, 101 languages), enabled at build time through the `ragite-models` feature and covering English, German, Spanish and Portuguese. Embeddings are computed locally on the CPU. Its technical id, dimension and cutoff are stored in the table's model descriptor; it is not downloaded at run time.
 Done when: a build with `potion-multilingual-128M` embeds and searches text in all four languages, and the table reports the model's technical id.
 Do not reopen.
 
 **RAGITE-10: Cutoff follows the model**
-The maximum cosine distance used by vector search belongs to the model in use. A build or table using a different model must not silently apply the cutoff measured for `potion-retrieval-32M`. For `potion-multilingual-128M` the cutoff is stored per model in the build, initially `1.0` until calibrated privately.
+The maximum cosine distance used by vector search belongs to the model in use. A build or table using a different model must not silently apply the cutoff measured for `potion-retrieval-32M`. For `potion-multilingual-128M` the table's model descriptor stores the cutoff; the built-in default is `1.0` until calibrated privately.
 Done when: the cutoff for `potion-multilingual-128M` is recorded and a test shows it is applied; changing the model does not require editing the search logic.
 Do not reopen.
 
@@ -87,9 +87,9 @@ A search can be restricted using fields Hausteich stores in its own tables. All 
 Done when: tests cover each field and show that candidates are narrowed before ranking.
 Do not reopen.
 
-**RAGITE-14: Chunk-level hits that Hausteich can group**
-A search returns chunk-level hits with document id, chunk id, offsets and score, so Hausteich can group several chunks of one item into one hit with up to three best passages ordered by score. The item score is its best chunk score. RAGite itself need not return grouped results.
-Done when: a test returns several chunks of one document and the caller can group them into one hit per item.
+**RAGITE-14: Chunk-level and grouped document-level hits**
+A search returns both chunk-level hits with document id, chunk id, offsets and score, and grouped document-level hits by document id with up to three best passages ordered by score. The item score is its best chunk score. Hausteich uses the grouped document-level surface.
+Done when: a test returns several chunks of one document as chunk-level hits and as one grouped document-level hit.
 Do not reopen.
 
 ### Updates, transactions and concurrency

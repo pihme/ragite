@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.0](https://github.com/pihme/ragite/compare/ragite/v1.1.10...ragite/v2.0.0) - 2026-12-26
+
+### Added
+
+- report SQLite write contention so hosts can retry
+- add docling-serve v1.43.0 fixtures and record the schema version
+- [**breaking**] run the extension on the shared engine with opt-in models
+- host-owned Rust library stores and searches pre-cut chunks ([#224](https://github.com/pihme/ragite/pull/224))
+- expand crate boundaries and embedding contracts ([#223](https://github.com/pihme/ragite/pull/223))
+
+### Fixed
+
+- *(deps)* bump the nix group across 8 directories with 2 updates ([#210](https://github.com/pihme/ragite/pull/210))
+
+### Other
+
+- [**breaking**] remove ragite-core and migrate repository plumbing
+
 ## [1.1.10](https://github.com/pihme/ragite/compare/ragite/v1.1.9...ragite/v1.1.10) - 2026-12-09
 
 ### Fixed

@@ -4,7 +4,7 @@ This document captures technical concepts and decisions about RAGite's shape. No
 
 ## Current code shape
 
-The repository still has the old layout: `crates/ragite-core` and `crates/ragite-sqlite`, the SQLite extension only, one model per build, and no `ragite-chunking` or `ragite-models` crates. The target shape below is not implemented yet.
+The repository now matches the target shape below: the `ragite-core` crate is removed, and the workspace holds `ragite-chunking`, `ragite-embedding`, `ragite`, `ragite-models` and `ragite-sqlite`.
 
 ## Target shape
 

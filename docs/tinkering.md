@@ -20,19 +20,19 @@ A RAGite build has no runtime switch for chunk size, overlap, fusion constant, w
 
 | What | Where |
 | --- | --- |
-| `Chunk` struct, `chunk_plain`, `chunk_markdown`, `chunk_html`, shared splitter `split_range` | `crates/ragite-core/src/chunk.rs` |
-| Markdown cutter `cut` | `crates/ragite-core/src/markdown.rs` |
-| HTML cutter `cut` / `cut_pieces`, its own small parser `Parser` | `crates/ragite-core/src/html.rs` (+ `html_entities.rs`) |
-| Docling cutter `chunk_docling` | `crates/ragite-core/src/docling.rs` |
-| Constants `CHUNK_LIMIT` (512), `OVERLAP` (64), `FUSION_DEPTH` (50), `MAX_COSINE_DISTANCE` (section 8.1) and the public re-exports | `crates/ragite-core/src/lib.rs` |
-| Fusion: `reciprocal_rank_fusion`, `order_fused_chunks`, `best_document_scores`, private `RRF_K` (60) | `crates/ragite-core/src/fusion.rs` |
-| Model, prefixes, `Role`, `BuiltinModel::embed_blob` | `crates/ragite-core/src/model.rs` |
-| Chunk invariants used by the fuzz targets and TC-250 | `crates/ragite-core/src/invariants.rs` |
-| Format check `canonical_format`, chunker dispatch `write_chunks` | `crates/ragite-sqlite/src/vtab/mod.rs` |
-| Search: `plan`, `rows`, `vector_ids`, `fts_ids`, `unicode61::tokens` | `crates/ragite-sqlite/src/vtab/search.rs` (`best_index` and `filter` in `vtab/mod.rs` only adapt the SQLite callbacks). Token tables: `crates/ragite-chunking/src/unicode61.rs` |
+| `Chunk` struct, `chunk_plain`, `chunk_markdown`, `chunk_html`, shared splitter `split_range` | `crates/ragite-chunking/src/lib.rs` (cutters in `plain.rs`, `markdown.rs`, `html.rs`, `docling.rs`, `split.rs`) |
+| Markdown cutter `cut` | `crates/ragite-chunking/src/markdown.rs` |
+| HTML cutter `cut` / `cut_pieces`, its own small parser `Parser` | `crates/ragite-chunking/src/html.rs` (+ `html_entities.rs`) |
+| Docling cutter `chunk_docling` | `crates/ragite-chunking/src/docling.rs` |
+| Constants `CHUNK_LIMIT` (512), `OVERLAP` (64) | `crates/ragite-chunking/src/lib.rs` |
+| Fusion depth `FUSION_DEPTH` (50), `RRF_K` (60), `reciprocal_rank_fusion`, `order_fused_chunks`, `best_document_scores` | `crates/ragite/src/search.rs` |
+| `Role`, the model descriptor, `Embedder` | `crates/ragite-embedding/src/lib.rs` |
+| Chunk invariants used by the fuzz targets and TC-250 | `crates/ragite-chunking/src/invariants.rs` |
+| Format check `canonical_format`, chunker dispatch | `crates/ragite/src/context.rs` (engine) and `crates/ragite-sqlite/src/vtab/mod.rs` (extension adapter) |
+| Search: `plan`, `rows`, `vector_ids`, `fts_ids`, `unicode61::tokens` | `crates/ragite-sqlite/src/vtab/search.rs` (`best_index` and `filter` in `vtab/mod.rs` only adapt the SQLite callbacks); the Rust library search is `crates/ragite/src/search.rs`. Token tables: `crates/ragite-chunking/src/unicode61.rs` |
 | Shadow names, lockstep Chunk writes, FTS5 tokenizer, vector distance metric | `crates/ragite-sqlite/src/vtab/shadows.rs` |
 
-`ragite-core` must not link SQLite (REQ-1). Chunking and fusion logic goes there, and `ragite-sqlite` only calls it.
+Chunking lives in `ragite-chunking` and never links SQLite (REQ-125). Storage, search and format handling live in `ragite`, and `ragite-sqlite` is the thin virtual-table adapter over that engine.
 
 ## 1. Add a new document type
 
@@ -42,8 +42,8 @@ A document type is the `format` value on `INSERT`/`UPDATE` (a media type). It de
 
 Then the code, in this order:
 
-1. **Chunker in `ragite-core`.** Add a module, for example `crates/ragite-core/src/asciidoc.rs`, with `pub(crate) fn cut(text: &str) -> Vec<Chunk>`. If some inputs are invalid for the type, return `Result<Vec<Chunk>, String>` the way `chunk_docling` does. The `Err` string becomes the SQLite error message, so it must name the failed check and must not contain document text (REQ-54). See [section 2](#2-write-a-new-chunker) for the rules a chunker has to follow.
-2. **Export it.** In `crates/ragite-core/src/lib.rs`, add `mod asciidoc;` and a public entry point, either a wrapper in `chunk.rs` next to `chunk_html` or a `pub fn chunk_asciidoc` in the module itself, and add it to the `pub use` line.
+1. **Chunker in `ragite-chunking`.** Add a module, for example `crates/ragite-chunking/src/asciidoc.rs`, with `pub(crate) fn cut(text: &str) -> Vec<Chunk>`. If some inputs are invalid for the type, return `Result<Vec<Chunk>, String>` the way `chunk_docling` does. The `Err` string becomes the SQLite error message, so it must name the failed check and must not contain document text (REQ-54). See [section 2](#2-write-a-new-chunker) for the rules a chunker has to follow.
+2. **Export it.** In `crates/ragite-chunking/src/lib.rs`, add `mod asciidoc;` and a public entry point, either a wrapper in `lib.rs` next to `chunk_html` or a `pub fn chunk_asciidoc` in the module itself, and add it to the `pub use` line.
 3. **Accept the media type.** In `canonical_format` (`crates/ragite-sqlite/src/vtab/mod.rs`), add an arm that maps the lowercased value to its canonical spelling. Anything without an arm fails with `format is not accepted: …`, and that includes media-type parameters (REQ-72).
 4. **Dispatch to the chunker.** In `write_chunks` (same file), add a `match` arm for the canonical string. The last arm is `_ => chunk_plain(text)`, so by design a type without its own arm is cut as plain text. If your type needs its own cut, add the arm and check the cut with an integration test (step 6).
 5. **Leave the rest alone.** `insert_chunk` writes the chunk row, the vector, and the FTS row for any `Chunk`. `update_document` re-chunks when `text` or `format` changes. Neither needs a change. `meta_json` is reserved for Docling (REQ-16, REQ-19). A new type that wants its own metadata needs a spec change for that as well.
@@ -60,7 +60,7 @@ Then the code, in this order:
 There is no `Chunker` trait. A chunker is a plain function from the stored text to a list of `Chunk`s, and `write_chunks` picks one with a `match` on the canonical format:
 
 ```rust
-// crates/ragite-core/src/chunk.rs
+// crates/ragite-chunking/src/lib.rs
 pub struct Chunk {
     pub text: String,
     pub start: usize,               // inclusive, Unicode scalar index
@@ -73,7 +73,7 @@ pub struct Chunk {
 A sketch that follows the patterns in `markdown.rs` and `docling.rs`:
 
 ```rust
-use crate::chunk::{Chunk, split_range};
+use crate::{Chunk, split::split_range};
 
 pub(crate) fn cut(text: &str) -> Vec<Chunk> {
     // Work on scalars, not bytes: start/end count `char`s (REQ-31).
@@ -116,7 +116,7 @@ Find the rule you want to change in SPEC section 5 (5.2 plain, 5.3 Markdown, 5.4
 
 | Format | Rule | Function(s) |
 | --- | --- | --- |
-| plain | paragraph breaks, blank lines, `\r\n` | `chunk_plain`, `paragraph_ranges`, `is_blank_run`, `consume_blank_run`, `newline_len` in `chunk.rs` |
+| plain | paragraph breaks, blank lines, `\r\n` | `chunk_plain`, `paragraph_ranges`, `is_blank_run`, `consume_blank_run`, `newline_len` in `plain.rs` |
 | Markdown | headings (REQ-71) | `heading_at`, `heading_title` |
 | Markdown | fences (REQ-58, REQ-83) | `fence_open_at`, `fence_end`, `fence_close_end` |
 | Markdown | indented code (REQ-63) | `is_indented_code_line`, `push_indented`, `indented_follows` |
@@ -144,7 +144,7 @@ Things to know before you change anything:
 
 1. Returns no rows for an empty query, without running the Model (REQ-43).
 2. Embeds the query with `Role::Query`, so the query prefix is added (REQ-45).
-3. `vector_ids`: a sqlite-vec KNN on `<name>_vec` with `k = FUSION_DEPTH`, ordered by cosine distance. Neighbors farther than `MAX_COSINE_DISTANCE`, and neighbors whose distance is NULL, are dropped. The kept Chunks stay closest first.
+3. `vector_ids`: a sqlite-vec KNN on `<name>_vec` with `k = FUSION_DEPTH`, ordered by cosine distance. Neighbors farther than the table's model-descriptor cosine cutoff, and neighbors whose distance is NULL, are dropped. The kept Chunks stay closest first.
 4. `fts_ids`: `unicode61::tokens` splits the query with the default FTS5 `unicode61` rules (categories `L*`, `N*`, and `Co`, plus category code 0, the table default that covers CJK ideographs in this Unicode 6.1 table; Unicode 6.1 case fold; `remove_diacritics=1`). The tables live in `crates/ragite-chunking/src/unicode61.rs`. No temporary table is created, so a connection that cannot write can still load the extension and run `MATCH` (REQ-105). `fts_and` quotes each token and joins them with `AND` (REQ-75). No tokens means no full-text rows and no error. FTS5 then runs that query on `<name>_fts`, ordered by `bm25()`, `LIMIT FUSION_DEPTH`.
 5. `reciprocal_rank_fusion(&vector, &full_text)`: each list adds `1/(RRF_K + rank)` with rank starting at 1, and a Chunk on both lists sums its two terms.
 6. On `<name>_chunks`, `order_fused_chunks` sorts by Score, then `doc_id`, then Chunk id. On `<name>`, `best_document_scores` keeps each Document's **best** Chunk Score, not a sum.
@@ -155,26 +155,26 @@ None of these can be set from SQL or at `CREATE VIRTUAL TABLE`. Each one is a co
 
 | Knob | Value | Where | Spec |
 | --- | --- | --- | --- |
-| RRF constant k | 60 | `const RRF_K` in `fusion.rs` (private) | REQ-15, REQ-66, REQ-80 |
+| RRF constant k | 60 | `const RRF_K` in `crates/ragite/src/search.rs` (private) | REQ-15, REQ-66, REQ-80 |
 | Weights of the two lists | equal, implicitly | `add_ranks` is called with the same formula for both lists, and there is no weight parameter | REQ-15, REQ-66 |
 | Candidate depth per list | 50 | `FUSION_DEPTH` in `lib.rs`, used by `search::rows` for both lists and as `estimatedRows` on the MATCH plan | REQ-15, REQ-38, section 8.1 |
 | Document score | best Chunk (max) | `best_document_scores` | section 4.5 intro, REQ-80 |
 | Tie order | `doc_id`, then Chunk id | `order_fused_chunks`, `best_document_scores` | REQ-41 |
 | Vector metric | cosine | `distance_metric=cosine` in `create_shadows` | REQ-66 |
-| Maximum cosine distance | 0.8879346251487732 | `MAX_COSINE_DISTANCE` in `lib.rs`, applied in `vector_ids` after the KNN | REQ-66, section 8.1 |
+| Maximum cosine distance | the table's model-descriptor cosine cutoff | the descriptor's `cosine_cutoff`, applied in `vector_ids` after the KNN | REQ-132 |
 | FTS query | AND of quoted `unicode61` tokens, no operators | `fts_and` | REQ-75 |
 | FTS tokenizer | `unicode61`, no stemming | `tokenize = 'unicode61'` in `create_shadows` | REQ-28 |
 | BM25 column weights | FTS5 defaults (one column) | `bm25({name})` in `fts_ids` | none |
-| Query/passage prefixes | empty for the built-in Model | `QUERY_PREFIX`/`PASSAGE_PREFIX` in `model.rs`; a provider build sets `RAGITE_QUERY_PREFIX`/`RAGITE_PASSAGE_PREFIX` | REQ-45, REQ-23 |
+| Query/passage prefixes | empty for the built-in Model | the model's own prefixes in `ragite-models`; a provider build sets `RAGITE_QUERY_PREFIX`/`RAGITE_PASSAGE_PREFIX` | REQ-45, REQ-23 |
 | Score cutoff | none | a comparison on `score` is not a cutoff; the floor is the cosine distance above, applied before fusion | section 4.5 intro, REQ-66 |
 | Reranking | none | not implemented | section 3 |
 
 Points that tend to surprise people:
 
-- **Vector neighbors past a fixed distance are left out.** `vector_ids` asks sqlite-vec for the `FUSION_DEPTH` nearest Chunks, then drops a neighbor whose cosine distance is NULL or greater than `MAX_COSINE_DISTANCE` (section 8.1). The Chunks that stay are ranked from 1, closest first. The full-text list is not shortened, so a full-text hit can still be the only reason a row comes back. When both lists are empty, `MATCH` returns no rows. `score` is still a rank among the rows that remain. There is no score cutoff. TC-286 reads the distance from section 8.1. `tc_27_same_scores_and_fixed_depth` checks that two searches return the same Scores and that the caller has no `k` argument.
+- **Vector neighbors past a fixed distance are left out.** `vector_ids` asks sqlite-vec for the `FUSION_DEPTH` nearest Chunks, then drops a neighbor whose cosine distance is NULL or greater than the table's model-descriptor cosine cutoff. The Chunks that stay are ranked from 1, closest first. The full-text list is not shortened, so a full-text hit can still be the only reason a row comes back. When both lists are empty, `MATCH` returns no rows. `score` is still a rank among the rows that remain. There is no score cutoff. `tc_27_same_scores_and_fixed_depth` checks that two searches return the same Scores and that the caller has no `k` argument.
 - **`=` and `IN` select Chunks before the depth cut (REQ-99).** `search::plan` consumes those constraints with `MATCH` and records the columns in `idxStr`. `chunk_id_restriction` turns them into Chunk ids. `vector_ids` passes that set into the KNN as `rowid IN`, and `fts_ids` applies it before `LIMIT`. A `rowid` equality keeps the search plan. A join key on a RAGite column is one of those constraints, and the constrained plan costs less than `MATCH` alone so an inner join uses it (REQ-102). `score` (REQ-100), `LIMIT`, `OFFSET`, and `ORDER BY` (REQ-101), a predicate that names only another table (REQ-102), and `LIKE` and the inequalities (REQ-103) stay on the fused rows. The caller-facing account is in the user guide, section 3, "Narrowing a search". `tests/search.rs` checks this as TC-272 through TC-282.
 - **Changing `create_shadows` affects only new tables.** The tokenizer and the distance metric are fixed into each table when it is created. Existing databases keep what they were created with.
-- **Changing `RRF_K` changes every expected Score in the tests.** `fusion.rs` unit tests and `tests/search.rs` assert literal values such as `2.0 / 61.0`.
+- **Changing `RRF_K` changes every expected Score in the tests.** `search.rs` unit tests and `tests/search.rs` assert literal values such as `2.0 / 61.0`.
 
 ### Ways to influence results without a code change
 
@@ -191,21 +191,21 @@ Everything SQL can do on top of the returned rows:
   LIMIT 5;
   ```
 
-  This re-orders only the fused rows. It cannot bring back a Chunk that fell outside the depth or past `MAX_COSINE_DISTANCE`. A `=` or `IN` on a RAGite column is applied earlier, so those candidates are chosen inside that set.
+  This re-orders only the fused rows. It cannot bring back a Chunk that fell outside the depth or past the table's model-descriptor cosine cutoff. A `=` or `IN` on a RAGite column is applied earlier, so those candidates are chosen inside that set.
 - **Shape the input.** Splitting documents differently before `INSERT`, or choosing `text/markdown` over `text/plain` so headings become their own Chunks, changes what each Chunk contains, and so what each ranking sees.
 - **Use your own vectors next to RAGite.** `ragite_embed(table, text, role)` and `ragite_embed_model(id, text, role)` return the same vectors RAGite stores (REQ-17, REQ-69), so an application can keep its own vector table and combine it with `MATCH` results in SQL. RAGite's own shadow tables (`<name>_vec`, `<name>_fts`, `<name>_chunk_rows`) are internal: their shape is not a public interface, and writing to them breaks the consistency between them.
 
 ### Changing the fusion in code
 
-- **k or weights:** change `RRF_K` and `add_ranks` in `fusion.rs`. For weights, a natural shape is `reciprocal_rank_fusion(vector, full_text)` calling a weighted `add_ranks(scores, ids, weight)`. Keep the function free of SQLite. Update REQ-15, REQ-66, REQ-80, TC-26, TC-223, and TC-224, and the literal Scores in `fusion.rs` and `tests/search.rs`.
-- **Depth:** change `FUSION_DEPTH` in `lib.rs`. Update section 8.1 and the README *Status* paragraph. TC-32 reads `D` from section 8.1.
-- **Distance:** change `MAX_COSINE_DISTANCE` in `lib.rs`. Update the section 8.1 vector-distance bullet, the README *Status* paragraph, and the user guide. TC-286 reads that bullet. The number is a measured cosine distance for potion-retrieval-32M.
+- **k or weights:** change `RRF_K` and `add_ranks` in `crates/ragite/src/search.rs`. For weights, a natural shape is `reciprocal_rank_fusion(vector, full_text)` calling a weighted `add_ranks(scores, ids, weight)`. Keep the function free of SQLite. Update REQ-15, REQ-66, REQ-80, TC-26, TC-223, and TC-224, and the literal Scores in `search.rs` and `tests/search.rs`.
+- **Depth:** change `FUSION_DEPTH` in `crates/ragite/src/search.rs`. Update section 8.1 and the README *Status* paragraph. TC-32 reads `D` from section 8.1.
+- **Distance:** change the model descriptor's cosine cutoff, or the cutoff recorded in `<name>_meta` at table creation. Update the section 8.1 note, the README *Status* paragraph, and the user guide. The cutoff is per model descriptor, not a single constant.
 - **Document score** (for example a sum instead of the best Chunk): `best_document_scores`, plus the section 4.5 intro, REQ-80, TC-29, TC-224, and TC-256.
 - **Exposing a knob in SQL** (a hidden column, a `CREATE VIRTUAL TABLE` argument, or a `MATCH` syntax) contradicts TC-27, which requires that the caller has no argument for weights, k, or depth, and REQ-75, which accepts plain text only. That is a spec decision, not a refactor.
 
 ### Measure the effect
 
-Search changes are judged on numbers. The benchmark in [bench/README.md](../bench/README.md) runs the hybrid `MATCH` path (`bench/run_quality.py`, mode `hybrid`) on MTEB SciFact, NFCorpus, and FiQA and reports nDCG@10 and Recall@10. Run it on your branch through the manual **Model benchmark** workflow, for example `gh workflow run bench.yml --ref <your-branch> -f model=potion-retrieval-32M`. Compare against `bench/RESULTS.md` and put the numbers in the pull request.
+Search changes are judged on numbers. The benchmark in [bench/README.md](../bench/README.md) runs the hybrid `MATCH` path (`bench/run_quality.py`, mode `hybrid`) on MTEB SciFact, NFCorpus, and FiQA and reports nDCG@10 and Recall@10. Run it on your branch through the manual **Model benchmark** workflow, for example `gh workflow run bench.yml --ref <your-branch> -f model=potion-multilingual-128M`. Compare against `bench/RESULTS.md` and put the numbers in the pull request.
 
 ## Running the tests
 
@@ -213,7 +213,8 @@ A full `make test` builds the extension three times and embeds the 129 MB Model,
 
 ```bash
 # Chunker and fusion unit tests, without embedding the Model (fast, low memory)
-cargo test -p ragite-core --no-default-features --lib
+cargo test -p ragite-chunking --lib
+cargo test -p ragite --lib
 
 # One integration file against the debug extension (builds it once)
 cargo build -p ragite-sqlite

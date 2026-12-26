@@ -35,7 +35,7 @@ cargo +nightly fuzz run docling -- -max_total_time=30
 cargo +nightly fuzz run html -- fuzz/artifacts/html/crash-FILENAME
 ```
 
-A crash that survives minimization becomes a regression test under `crates/ragite-core` and a seed in the corpus.
+A crash that survives minimization becomes a regression test under `crates/ragite-chunking` and a seed in the corpus.
 
 ## CI
 

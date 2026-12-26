@@ -256,12 +256,6 @@ See the License for the specific language governing permissions and
 limitations under the License.
 ```
 
-### potion-retrieval-32M
-
-The bundled weights are Hugging Face `minishlab/potion-retrieval-32M` at commit `6fc8051fab2a1e0ee76689cf08c853792ac285e7`. Files in `models/potion-retrieval-32M/`: `config.json`, `tokenizer.json`, `model.safetensors`. The ONNX file from that revision is not bundled.
-
-That revision's file list has no LICENSE file. The model card `README.md` front matter says `license: mit`. The citation block in that card says `license = {MIT}`. The Hugging Face model record `cardData.license` is `mit`.
-
 ### potion-multilingual-128M
 
 The bundled weights are Hugging Face `minishlab/potion-multilingual-128M` at commit `73908c3438cf03b6a01bcb9611d62b23d0726f08`. Files in `models/potion-multilingual-128M/`: `config.json`, `tokenizer.json`, `model.safetensors`. The ONNX file from that revision is not bundled. The model is MIT-licensed Model2Vec, 101 languages, 256 dimensions, and the model card at that revision declares no query or passage prefix. It is compiled into `ragite-models` when the `potion-multilingual-128M` feature is selected and is not in the default build.
@@ -488,7 +482,7 @@ authorization of the copyright holder.
 
 ### WHATWG HTML named character references
 
-BSD 3-Clause. `crates/ragite-core/src/html_entities.rs` is the named character reference table from the WHATWG HTML Standard (https://html.spec.whatwg.org/entities.json, https://github.com/whatwg/html), arranged as a sorted lookup of names that end with `;`. The HTML Standard says portions incorporated into source code are licensed under BSD 3-Clause rather than CC-BY-4.0 (https://github.com/whatwg/html/blob/main/LICENSE). The table was rearranged; the names and code points are unchanged.
+BSD 3-Clause. `crates/ragite-chunking/src/html_entities.rs` is the named character reference table from the WHATWG HTML Standard (https://html.spec.whatwg.org/entities.json, https://github.com/whatwg/html), arranged as a sorted lookup of names that end with `;`. The HTML Standard says portions incorporated into source code are licensed under BSD 3-Clause rather than CC-BY-4.0 (https://github.com/whatwg/html/blob/main/LICENSE). The table was rearranged; the names and code points are unchanged.
 
 ```
 Copyright © WHATWG (Apple, Google, Mozilla, Microsoft).
@@ -603,4 +597,4 @@ The manual Fuzz workflow installs `cargo-fuzz` 0.13.2 and runs it. That crate's 
 
 The CI `coverage` job runs `cargo clippy` from the Rust toolchain and, when the `SONAR_TOKEN` secret is set, the GitHub Action `SonarSource/sonarqube-scan-action` v9.0.0 (pinned by commit SHA), which downloads and runs SonarScanner CLI 8.5.0.16571 to upload the analysis to SonarQube Cloud. Both the action and SonarScanner CLI are LGPL-3.0 according to their GitHub repositories. They are not part of RAGite and are not shipped.
 
-The manual workflow `.github/workflows/mutants.yml` installs `cargo-mutants` 27.1.0 and runs it against `ragite-core`. That program is not part of RAGite and is not shipped. The published crate's `Cargo.toml` names the license MIT. Its `LICENSE` file states copyright 2021 Martin Pool.
+The manual workflow `.github/workflows/mutants.yml` installs `cargo-mutants` 27.1.0 and runs it against `ragite-chunking`. That program is not part of RAGite and is not shipped. The published crate's `Cargo.toml` names the license MIT. Its `LICENSE` file states copyright 2021 Martin Pool.

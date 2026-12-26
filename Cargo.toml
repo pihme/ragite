@@ -1,7 +1,6 @@
 [workspace]
 resolver = "2"
 members = [
-  "crates/ragite-core",
   "crates/ragite-sqlite",
   "crates/ragite-chunking",
   "crates/ragite-embedding",

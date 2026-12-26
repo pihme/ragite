@@ -12,7 +12,7 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-ragite-core = { path = "../crates/ragite-core", default-features = false, features = ["fuzz-invariants"] }
+ragite-chunking = { path = "../crates/ragite-chunking", features = ["fuzz-invariants"] }
 
 [[bin]]
 name = "html"

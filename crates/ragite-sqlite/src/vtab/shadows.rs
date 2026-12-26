@@ -1,13 +1,17 @@
-//! Shadow tables of one Document table.
-//! A Chunk write or delete touches `chunk_rows`, `vec`, and `fts` together.
-//! Scan and load-by-id share one projection. The three tables stay three tables.
+//! Ordinary storage tables of one Document table, shared with the Rust library.
+//!
+//! `ragite` creates `documents`, `chunk_rows`, `meta`, `vec` and `fts` in the
+//! vtab's schema (REQ-139). The extension adds the `<name>_chunks` companion
+//! virtual table on top and reads the rows for its scans. A Chunk write or
+//! delete goes through `ragite::insert_document`, `replace_document` and
+//! `delete_document`, so both artifacts share one storage path.
 
 use std::collections::HashMap;
 
 use libsqlite3_sys::sqlite3;
-use ragite_core::{BuiltinModel, Chunk, Role, builtin_model, heading_path_json};
+use ragite::{Connection, ModelDescriptor};
 
-use super::Row;
+use super::{ALLOW_CREATE, ALLOW_DROP, Row};
 use crate::sql::{self, Stmt};
 
 /// One `SELECT` list for a Chunk row joined to its Document.
@@ -22,7 +26,7 @@ struct Bare {
     chunk_rows: String,
     vec_table: String,
     fts: String,
-    model: String,
+    meta: String,
 }
 
 /// Qualified names. `fts_match` is the quoted bare FTS name used by `MATCH` and `bm25`.
@@ -32,7 +36,7 @@ pub(super) struct Tables {
     pub(super) vec_table: String,
     pub(super) fts: String,
     pub(super) fts_match: String,
-    pub(super) model: String,
+    pub(super) meta: String,
     /// Bare companion name, `<table>_chunks`.
     pub(super) companion: String,
 }
@@ -44,7 +48,7 @@ fn bare(table: &str) -> Bare {
         chunk_rows: format!("{table}_chunk_rows"),
         vec_table: format!("{table}_vec"),
         fts: format!("{table}_fts"),
-        model: format!("{table}_model"),
+        meta: format!("{table}_meta"),
     }
 }
 
@@ -56,105 +60,52 @@ pub(super) fn tables(schema: &str, table: &str) -> Tables {
         vec_table: sql::qualified(schema, &names.vec_table),
         fts: sql::qualified(schema, &names.fts),
         fts_match: sql::quote_ident(&names.fts),
-        model: sql::qualified(schema, &names.model),
+        meta: sql::qualified(schema, &names.meta),
         companion: names.chunks,
     }
 }
 
-/// Bare names checked before `CREATE`, in the order `create_shadows` builds them.
+/// Bare names checked before `CREATE`, in the order the storage creates them.
 pub(super) fn occupied_names(table: &str) -> [String; 6] {
     let names = bare(table);
     [
         names.chunks,
         names.documents,
         names.chunk_rows,
+        names.meta,
         names.vec_table,
         names.fts,
-        names.model,
     ]
 }
 
-pub(super) fn create_shadows(
+/// Create the ordinary storage tables and the companion virtual table.
+pub(super) fn create_storage(
     db: *mut sqlite3,
     schema: &str,
     table: &str,
-    model_id: &str,
+    descriptor: &ModelDescriptor,
 ) -> Result<(), String> {
-    let model = builtin_model()?;
+    let conn = unsafe { Connection::from_raw(db.cast()) };
+    ragite::create_table_in(&conn, Some(schema), table, descriptor)
+        .map_err(|err| err.to_string())?;
     let names = tables(schema, table);
     let companion = sql::qualified(schema, &names.companion);
-    sql::exec(
-        db,
-        &format!(
-            "CREATE TABLE {documents} (
-                doc_id INTEGER PRIMARY KEY AUTOINCREMENT,
-                source TEXT NOT NULL,
-                text TEXT NOT NULL,
-                format TEXT NOT NULL,
-                hash TEXT NOT NULL
-            )",
-            documents = names.documents,
-        ),
-    )?;
-    sql::exec(
-        db,
-        &format!(
-            "CREATE TABLE {chunks} (
-                chunk_id INTEGER PRIMARY KEY AUTOINCREMENT,
-                doc_id INTEGER NOT NULL,
-                start INTEGER NOT NULL,
-                end INTEGER NOT NULL,
-                heading_path TEXT NOT NULL,
-                text TEXT NOT NULL,
-                meta_json TEXT
-            )",
-            chunks = names.chunk_rows,
-        ),
-    )?;
-    sql::exec(
-        db,
-        &format!("CREATE TABLE {model} (technical_id TEXT NOT NULL)", model = names.model),
-    )?;
-    let insert = Stmt::prepare(
-        db,
-        &format!("INSERT INTO {model} (technical_id) VALUES (?1)", model = names.model),
-    )?;
-    insert.bind_text(1, model_id)?;
-    insert.step()?;
-    sql::exec(
-        db,
-        &format!(
-            "CREATE VIRTUAL TABLE {vec} USING vec0(embedding float[{}] distance_metric=cosine)",
-            model.dimension(),
-            vec = names.vec_table,
-        ),
-    )?;
-    sql::exec(
-        db,
-        &format!(
-            "CREATE VIRTUAL TABLE {fts} USING fts5(text, tokenize = 'unicode61', content='', contentless_delete=1)",
-            fts = names.fts,
-        ),
-    )?;
     let parent = super::args_parent_literal(table);
     let key = super::drop_key(schema, &names.companion);
-    super::ALLOW_CREATE
-        .lock()
-        .expect("create set")
-        .insert(key.clone());
+    ALLOW_CREATE.lock().expect("create set").insert(key.clone());
     let created = sql::exec(db, &super::companion_create_sql(&companion, &parent));
-    super::ALLOW_CREATE.lock().expect("create set").remove(&key);
-    created?;
+    ALLOW_CREATE.lock().expect("create set").remove(&key);
+    if let Err(err) = created {
+        let _ = destroy_storage(db, schema, table);
+        return Err(err);
+    }
     Ok(())
 }
 
-pub(super) fn destroy_shadows(db: *mut sqlite3, schema: &str, table: &str) -> Result<(), String> {
+pub(super) fn destroy_storage(db: *mut sqlite3, schema: &str, table: &str) -> Result<(), String> {
     let names = bare(table);
     let key = super::drop_key(schema, &names.chunks);
-    super::ALLOW_DROP
-        .lock()
-        .expect("drop set")
-        .insert(key.clone());
+    ALLOW_DROP.lock().expect("drop set").insert(key.clone());
     let drop_companion = sql::exec(
         db,
         &format!(
@@ -162,106 +113,42 @@ pub(super) fn destroy_shadows(db: *mut sqlite3, schema: &str, table: &str) -> Re
             sql::qualified(schema, &names.chunks)
         ),
     );
-    super::ALLOW_DROP.lock().expect("drop set").remove(&key);
+    ALLOW_DROP.lock().expect("drop set").remove(&key);
     drop_companion?;
-    for name in [
-        &names.vec_table,
-        &names.fts,
-        &names.chunk_rows,
-        &names.documents,
-        &names.model,
-    ] {
-        sql::exec(
-            db,
-            &format!("DROP TABLE IF EXISTS {}", sql::qualified(schema, name)),
-        )?;
-    }
-    Ok(())
+    let conn = unsafe { Connection::from_raw(db.cast()) };
+    ragite::drop_table_in(&conn, Some(schema), table).map_err(|err| err.to_string())
 }
 
-pub(super) fn insert_chunk(
+/// The model descriptor stored in `<name>_meta` (REQ-130, REQ-139).
+pub(super) fn read_descriptor(
     db: *mut sqlite3,
     schema: &str,
-    doc_name: &str,
-    doc_id: i64,
-    chunk: &Chunk,
-    model: &BuiltinModel,
-) -> Result<(), String> {
-    let names = tables(schema, doc_name);
+    table: &str,
+) -> Result<ModelDescriptor, String> {
+    let meta = tables(schema, table).meta;
     let stmt = Stmt::prepare(
         db,
-        &format!(
-            "INSERT INTO {rows} (doc_id, start, end, heading_path, text, meta_json) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            rows = names.chunk_rows,
-        ),
+        &format!("SELECT model_id, dimension, cosine_cutoff FROM {meta} LIMIT 1"),
     )?;
-    stmt.bind_i64(1, doc_id)?;
-    stmt.bind_i64(2, chunk.start as i64)?;
-    stmt.bind_i64(3, chunk.end as i64)?;
-    stmt.bind_text(4, &heading_path_json(&chunk.heading_path))?;
-    stmt.bind_text(5, &chunk.text)?;
-    if let Some(meta) = &chunk.meta_json {
-        stmt.bind_text(6, meta)?;
-    } else {
-        stmt.bind_null(6)?;
+    if !stmt.step()? {
+        return Err(format!("stored model is missing: {table}"));
     }
-    stmt.step()?;
-    let chunk_id = sql::last_insert_rowid(db);
-    let blob = model.embed_blob(&chunk.text, Role::Passage);
-    let stmt = Stmt::prepare(
-        db,
-        &format!("INSERT INTO {vec} (rowid, embedding) VALUES (?1, ?2)", vec = names.vec_table),
-    )?;
-    stmt.bind_i64(1, chunk_id)?;
-    stmt.bind_blob(2, &blob)?;
-    stmt.step()?;
-    let stmt = Stmt::prepare(
-        db,
-        &format!("INSERT INTO {fts} (rowid, text) VALUES (?1, ?2)", fts = names.fts),
-    )?;
-    stmt.bind_i64(1, chunk_id)?;
-    stmt.bind_text(2, &chunk.text)?;
-    stmt.step()?;
-    Ok(())
+    let id = stmt
+        .column_text(0)
+        .ok_or_else(|| format!("stored model is missing: {table}"))?;
+    let dimension = stmt.column_i64(1).max(0) as usize;
+    let cutoff = stmt
+        .column_double(2)
+        .ok_or_else(|| format!("stored model is missing: {table}"))?;
+    Ok(ModelDescriptor::new(id, dimension, cutoff))
 }
 
-pub(super) fn delete_chunks(
+pub(super) fn stored_model_id(
     db: *mut sqlite3,
     schema: &str,
-    doc_name: &str,
-    doc_id: i64,
-) -> Result<(), String> {
-    let names = tables(schema, doc_name);
-    let stmt = Stmt::prepare(
-        db,
-        &format!("SELECT chunk_id FROM {rows} WHERE doc_id = ?1", rows = names.chunk_rows),
-    )?;
-    stmt.bind_i64(1, doc_id)?;
-    let mut ids = Vec::new();
-    while stmt.step()? {
-        ids.push(stmt.column_i64(0));
-    }
-    for id in ids {
-        let stmt = Stmt::prepare(
-            db,
-            &format!("DELETE FROM {vec} WHERE rowid = ?1", vec = names.vec_table),
-        )?;
-        stmt.bind_i64(1, id)?;
-        stmt.step()?;
-        let stmt = Stmt::prepare(
-            db,
-            &format!("DELETE FROM {fts} WHERE rowid = ?1", fts = names.fts),
-        )?;
-        stmt.bind_i64(1, id)?;
-        stmt.step()?;
-    }
-    let stmt = Stmt::prepare(
-        db,
-        &format!("DELETE FROM {rows} WHERE doc_id = ?1", rows = names.chunk_rows),
-    )?;
-    stmt.bind_i64(1, doc_id)?;
-    stmt.step()?;
-    Ok(())
+    table: &str,
+) -> Result<String, String> {
+    Ok(read_descriptor(db, schema, table)?.id().to_string())
 }
 
 pub(super) fn scan_chunks(
@@ -299,7 +186,10 @@ pub(super) fn chunks_for_ids(
     let names = tables(schema, doc_name);
     let stmt = Stmt::prepare(
         db,
-        &chunk_sql(&names, &format!("WHERE c.chunk_id IN ({})", id_list(chunk_ids))),
+        &chunk_sql(
+            &names,
+            &format!("WHERE c.chunk_id IN ({})", id_list(chunk_ids)),
+        ),
     )?;
     rows_in_order(&stmt, chunk_ids, read_chunk, chunk_id_of)
 }

@@ -20,7 +20,7 @@ Start `sqlite3` in the directory that holds the extension and load it without th
 ```sql
 SELECT load_extension('./libragite');
 SELECT name, technical_id FROM ragite_default_model();
--- expect: "name":"potion-retrieval-32M"
+-- expect: "name":"potion-multilingual-128M"
 ```
 
 ## 2. Storing documents
@@ -37,7 +37,7 @@ It also creates internal tables, such as `<name>_documents`, `<name>_chunk_rows`
 ```sql
 CREATE VIRTUAL TABLE docs USING ragite;
 SELECT ragite_table_model('docs') AS model;
--- expect: "model":"potion-retrieval-32M@6fc8051fab2a1e0ee76689cf08c853792ac285e7"
+-- expect: "model":"potion-multilingual-128M@73908c3438cf03b6a01bcb9611d62b23d0726f08"
 ```
 
 One database can hold several RAGite tables. `ALTER TABLE ... RENAME` is not supported on them.
@@ -140,7 +140,7 @@ SELECT (SELECT count(*) FROM docs WHERE source = 'draft.txt') AS drafts,
 
 ### Hybrid search with MATCH
 
-`MATCH` runs RAGite's search: it embeds the query, takes up to 50 nearest chunks by cosine distance and the 50 best full-text (BM25) chunks, and fuses the two rankings with Reciprocal Rank Fusion (k = 60, equal weights). A vector neighbor farther than cosine distance 0.8879346251487732 is left out before that fusion. The chunks that remain are ranked again from the closest, so the closest one that stayed is still rank 1. The full-text list is not shortened by that distance. The `score` column is that fused score; higher is better, and rows come back best first.
+`MATCH` runs RAGite's search: it embeds the query, takes up to 50 nearest chunks by cosine distance and the 50 best full-text (BM25) chunks, and fuses the two rankings with Reciprocal Rank Fusion (k = 60, equal weights). A vector neighbor farther than the cosine cutoff stored in the table's model descriptor is left out before that fusion. The chunks that remain are ranked again from the closest, so the closest one that stayed is still rank 1. The full-text list is not shortened by that distance. The `score` column is that fused score; higher is better, and rows come back best first.
 
 - On `<name>_chunks`, `MATCH` returns chunks.
 - On `<name>`, it returns each matching document once, scored by its best chunk.
@@ -158,7 +158,7 @@ FROM docs WHERE docs MATCH 'Does it need a GPU?' LIMIT 1;
 
 The score is a rank among the rows that remain, not a similarity and not the distance. `1/61` (about 0.0164) means best remaining row on one list, not "close enough." A chunk in both lists adds both terms (at most `2/61`, about 0.0328). Compare scores within one query, not across queries, and do not use them as an absolute threshold.
 
-k, the weights, the candidate depth, and the distance are fixed in the code. You cannot set the distance. 0.8879346251487732 was measured for potion-retrieval-32M. Another collection can sit closer or farther than these distances. [tinkering.md](tinkering.md#4-influence-search-results-and-the-fusion) shows where they live and what SQL can still do on top of the fused rows.
+k, the weights, the candidate depth, and the cutoff are fixed in the code and recorded with the table. You cannot set the distance. potion-multilingual-128M records 1.0 until it is calibrated privately. Another collection can sit closer or farther than that cutoff. [tinkering.md](tinkering.md#4-influence-search-results-and-the-fusion) shows where they live and what SQL can still do on top of the fused rows.
 
 ### Narrowing a search
 
@@ -247,14 +247,14 @@ RAGite exposes the model it uses, so you can embed text for your own purposes:
 
 - `ragite_embed(table, text, role)` embeds with the model of that RAGite document table.
 - `ragite_embed_model(technical_id, text, role)` embeds with a model by its technical id; it works before any table exists.
-- `role` is `'query'` or `'passage'`. It selects the model's query or passage prefix, as RAGite uses them for searches and chunks. potion-retrieval-32M has empty prefixes, but other models may not, so pass the role that matches the use.
+- `role` is `'query'` or `'passage'`. It selects the model's query or passage prefix, as RAGite uses them for searches and chunks. potion-multilingual-128M has empty prefixes, but another model may not, so pass the role that matches the use.
 
-Both return a BLOB of little-endian float32 values, one per dimension (512 for potion-retrieval-32M, so 2048 bytes), the layout sqlite-vec uses. Both are deterministic, so you can use them in generated columns and indexes. Empty text fails.
+Both return a BLOB of little-endian float32 values, one per dimension (256 for potion-multilingual-128M, so 1024 bytes), the layout sqlite-vec uses. Both are deterministic, so you can use them in generated columns and indexes. Empty text fails.
 
 ```sql
 SELECT length(ragite_embed('docs', 'hello world', 'passage')) AS bytes,
-       length(ragite_embed_model('potion-retrieval-32M@6fc8051fab2a1e0ee76689cf08c853792ac285e7', 'hello world', 'query')) AS bytes_too;
--- expect: "bytes":2048,"bytes_too":2048
+       length(ragite_embed_model('potion-multilingual-128M@73908c3438cf03b6a01bcb9611d62b23d0726f08', 'hello world', 'query')) AS bytes_too;
+-- expect: "bytes":1024,"bytes_too":1024
 ```
 
 Uses:
@@ -283,7 +283,7 @@ SELECT round(vec_distance_cosine(ragite_embed('docs', 'reset my password', 'quer
 ```sql
 CREATE TABLE products (id INTEGER PRIMARY KEY, title TEXT);
 INSERT INTO products(title) VALUES ('Stainless steel water bottle'), ('Wireless keyboard'), ('Hiking backpack');
-CREATE VIRTUAL TABLE product_vec USING vec0(embedding float[512] distance_metric=cosine);
+CREATE VIRTUAL TABLE product_vec USING vec0(embedding float[256] distance_metric=cosine);
 INSERT INTO product_vec(rowid, embedding)
   SELECT id, ragite_embed('docs', title, 'passage') FROM products;
 
@@ -298,7 +298,7 @@ WHERE v.embedding MATCH ragite_embed('docs', 'something to drink from', 'query')
 CREATE TABLE saved_queries (q TEXT PRIMARY KEY, v BLOB);
 INSERT INTO saved_queries VALUES ('upgrade', ragite_embed('docs', 'How do I upgrade?', 'query'));
 SELECT json_array_length(vec_to_json(v)) AS dims FROM saved_queries;
--- expect: "dims":512
+-- expect: "dims":256
 ```
 
 In Python, `struct.unpack(f"<{len(blob) // 4}f", blob)` or `numpy.frombuffer(blob, "<f4")` reads the BLOB.
@@ -307,19 +307,19 @@ In Python, `struct.unpack(f"<{len(blob) // 4}f", blob)` or `numpy.frombuffer(blo
 
 ### The built-in model and its technical id
 
-A build of RAGite contains exactly **one** model. The release build embeds potion-retrieval-32M (a static [Model2Vec](https://github.com/MinishLab/model2vec) model, English, MIT, 512 dimensions). Its **technical id** is `name@revision`, where the revision is the Hugging Face commit of the weights:
+A build may contain one or more models, each behind its own Cargo feature. The release build enables potion-multilingual-128M (a static [Model2Vec](https://github.com/MinishLab/model2vec) model, 101 languages, MIT, 256 dimensions). Its **technical id** is `name@revision`, where the revision is the Hugging Face commit of the weights:
 
 ```sql
 SELECT name, technical_id FROM ragite_list_models();
--- expect: "technical_id":"potion-retrieval-32M@6fc8051fab2a1e0ee76689cf08c853792ac285e7"
+-- expect: "technical_id":"potion-multilingual-128M@73908c3438cf03b6a01bcb9611d62b23d0726f08"
 ```
 
 A table stores the technical id of its model when it is created and keeps it; the model of a table cannot be changed afterwards. Pin the id explicitly if you want a mismatch to be loud rather than silent:
 
 ```sql
-CREATE VIRTUAL TABLE pinned USING ragite(model='potion-retrieval-32M@6fc8051fab2a1e0ee76689cf08c853792ac285e7');
+CREATE VIRTUAL TABLE pinned USING ragite(model='potion-multilingual-128M@73908c3438cf03b6a01bcb9611d62b23d0726f08');
 SELECT ragite_table_model('pinned') AS model;
--- expect: "model":"potion-retrieval-32M@6fc8051fab2a1e0ee76689cf08c853792ac285e7"
+-- expect: "model":"potion-multilingual-128M@73908c3438cf03b6a01bcb9611d62b23d0726f08"
 ```
 
 `model='default'`, an empty value, a file path, or a URL fail. An id that this build does not contain fails too.

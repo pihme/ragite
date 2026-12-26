@@ -4,10 +4,10 @@ test:
 	# target. A host build never downloads wasm-only crates such as bumpalo.
 	cargo fetch --locked
 	env -u RAGITE_MODEL_PATH -u RAGITE_MODEL_NAME -u RAGITE_MODEL_REVISION -u RAGITE_QUERY_PREFIX -u RAGITE_PASSAGE_PREFIX \
-	cargo build -p ragite-sqlite
+	cargo build -p ragite-sqlite --features potion-multilingual-128M
 	@echo "sqlite3 version: $$(sqlite3 -version)"
 	env -u RAGITE_MODEL_PATH -u RAGITE_MODEL_NAME -u RAGITE_MODEL_REVISION -u RAGITE_QUERY_PREFIX -u RAGITE_PASSAGE_PREFIX \
-	cargo test --workspace
+	cargo test --workspace --features potion-multilingual-128M -- --test-threads=2
 	env -u RAGITE_MODEL_PATH -u RAGITE_MODEL_NAME -u RAGITE_MODEL_REVISION -u RAGITE_QUERY_PREFIX -u RAGITE_PASSAGE_PREFIX \
 	cargo test -p ragite-models --features potion-multilingual-128M
 	RAGITE_EXTENSION="$(CURDIR)/target/debug/libragite.so" python3 tests/languages/python/load_test.py
@@ -19,24 +19,6 @@ test:
 	cargo build -p ragite-sqlite --no-default-features --target-dir target/nomodel
 	env -u RAGITE_MODEL_PATH -u RAGITE_MODEL_NAME -u RAGITE_MODEL_REVISION -u RAGITE_QUERY_PREFIX -u RAGITE_PASSAGE_PREFIX \
 	cargo test -p ragite-sqlite --no-default-features --target-dir target/nomodel --test nomodel -- --ignored
-	RAGITE_MODEL_PATH='$(CURDIR)/models/potion-base-8M' \
-	RAGITE_MODEL_NAME=provider-demo \
-	RAGITE_MODEL_REVISION=rev-supplied \
-	RAGITE_QUERY_PREFIX='query:' \
-	RAGITE_PASSAGE_PREFIX='passage:' \
-	cargo build -p ragite-sqlite --no-default-features --target-dir target/provider
-	RAGITE_MODEL_PATH='$(CURDIR)/models/potion-base-8M' \
-	RAGITE_MODEL_NAME=provider-demo \
-	RAGITE_MODEL_REVISION=rev-supplied \
-	RAGITE_QUERY_PREFIX='query:' \
-	RAGITE_PASSAGE_PREFIX='passage:' \
-	cargo test -p ragite-sqlite --no-default-features --target-dir target/provider --test provider -- --ignored
-	RAGITE_MODEL_PATH='$(CURDIR)/models/potion-base-8M' \
-	RAGITE_MODEL_NAME=provider-demo \
-	RAGITE_MODEL_REVISION=rev-supplied \
-	RAGITE_QUERY_PREFIX='query:' \
-	RAGITE_PASSAGE_PREFIX='passage:' \
-	cargo test -p ragite-core --no-default-features --target-dir target/provider --lib tc_54_tc_55_tc_126_provider_prefixes
 
 # release-plz only sees commits that touch files inside a crate directory.
 # The release-inputs.txt files list the release inputs that live outside them (the workspace

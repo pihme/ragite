@@ -1,12 +1,13 @@
 //! Registering sqlite-vec on the host connection and encoding vectors.
 //!
-//! Ragite calls `sqlite3_vec_init` compiled into this crate; the vector values
-//! are stored exactly as supplied (REQ-131, REQ-136).
-
-use core::ffi::{CStr, c_void};
+//! A Rust host links sqlite-vec compiled into this crate; a loadable extension
+//! registers its own copy before it calls in. The vector values are stored
+//! exactly as supplied (REQ-131, REQ-136).
 
 use crate::error::Error;
-use crate::ffi::{self, SQLITE_OK, sqlite3};
+use crate::ffi::sqlite3;
+#[cfg(any(not(feature = "loadable-extension"), test))]
+use crate::ffi::{self, SQLITE_OK};
 use crate::sql;
 
 /// Make `vec0` available on `db`. Calling it when sqlite-vec is already
@@ -15,21 +16,34 @@ pub fn ensure(db: *mut sqlite3) -> Result<(), Error> {
     if sql::exec(db, "SELECT vec_version()").is_ok() {
         return Ok(());
     }
-    let mut err = std::ptr::null_mut();
-    let rc = unsafe { ffi::sqlite3_vec_init(db, &mut err, std::ptr::null()) };
-    if rc == SQLITE_OK {
-        return Ok(());
+    #[cfg(all(feature = "loadable-extension", not(test)))]
+    {
+        // A loadable extension registers sqlite-vec before it hands the
+        // connection to this crate. Its copy is then the only one in the
+        // cdylib; the crate's copy is not linked in.
+        let _ = db;
+        Err(Error::Sql(
+            "sqlite-vec is not registered on this connection".to_string(),
+        ))
     }
-    let message = if err.is_null() {
-        "sqlite-vec could not be registered".to_string()
-    } else {
-        let text = unsafe { CStr::from_ptr(err) }
-            .to_string_lossy()
-            .into_owned();
-        unsafe { ffi::sqlite3_free(err.cast::<c_void>()) };
-        text
-    };
-    Err(Error::Sql(message))
+    #[cfg(any(not(feature = "loadable-extension"), test))]
+    {
+        let mut err = std::ptr::null_mut();
+        let rc = unsafe { ffi::ragite_host_sqlite_vec_init(db, &mut err, std::ptr::null()) };
+        if rc == SQLITE_OK {
+            return Ok(());
+        }
+        let message = if err.is_null() {
+            "sqlite-vec could not be registered".to_string()
+        } else {
+            let text = unsafe { core::ffi::CStr::from_ptr(err) }
+                .to_string_lossy()
+                .into_owned();
+            unsafe { ffi::sqlite3_free(err.cast()) };
+            text
+        };
+        Err(Error::Sql(message))
+    }
 }
 
 /// Little-endian `f32` values, the blob layout sqlite-vec reads.

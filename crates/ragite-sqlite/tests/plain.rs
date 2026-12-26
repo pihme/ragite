@@ -28,10 +28,13 @@ fn tc_238_load_extension_registers_ragite() {
 }
 
 #[test]
-fn tc_1_core_does_not_depend_on_sqlite() {
-    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../ragite-core/Cargo.toml");
-    let text = std::fs::read_to_string(manifest).unwrap();
-    assert!(!text.contains("libsqlite3-sys"));
+fn tc_125_chunking_and_embedding_do_not_depend_on_sqlite() {
+    for crate_name in ["ragite-chunking", "ragite-embedding"] {
+        let manifest =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("../{crate_name}/Cargo.toml"));
+        let text = std::fs::read_to_string(manifest).unwrap();
+        assert!(!text.contains("libsqlite3-sys"), "{crate_name}: {text}");
+    }
 }
 
 #[test]
@@ -133,10 +136,9 @@ fn tc_9_license_is_dual() {
 
 #[test]
 fn tc_7_and_tc_12_no_onnx_pdf_or_llm() {
-    let lock = std::fs::read_to_string(
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../Cargo.lock"),
-    )
-    .unwrap();
+    let lock =
+        std::fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../Cargo.lock"))
+            .unwrap();
     for denied in [
         "name = \"ort\"",
         "name = \"onnxruntime\"",
@@ -150,11 +152,9 @@ fn tc_7_and_tc_12_no_onnx_pdf_or_llm() {
 
 #[test]
 fn tc_5_tc_77_tc_90_tc_98_insert_plain_text() {
-    let rows = ok(
-        "CREATE VIRTUAL TABLE docs USING ragite;
+    let rows = ok("CREATE VIRTUAL TABLE docs USING ragite;
          INSERT INTO docs(text) VALUES ('hello');
-         SELECT text, source, format, hash FROM docs;",
-    );
+         SELECT text, source, format, hash FROM docs;");
     assert_eq!(cell(&rows, 0, "text"), "hello");
     assert_eq!(cell(&rows, 0, "source"), "");
     assert_eq!(cell(&rows, 0, "format"), "text/plain");
@@ -163,10 +163,8 @@ fn tc_5_tc_77_tc_90_tc_98_insert_plain_text() {
 
 #[test]
 fn tc_13_tc_15_tc_174_shadow_tables() {
-    let rows = ok(
-        "CREATE VIRTUAL TABLE docs USING ragite;
-         SELECT name, sql FROM sqlite_master WHERE name GLOB 'docs*' ORDER BY name;",
-    );
+    let rows = ok("CREATE VIRTUAL TABLE docs USING ragite;
+         SELECT name, sql FROM sqlite_master WHERE name GLOB 'docs*' ORDER BY name;");
     let names: Vec<String> = rows
         .as_array()
         .unwrap()
@@ -179,6 +177,7 @@ fn tc_13_tc_15_tc_174_shadow_tables() {
         "docs_chunk_rows",
         "docs_documents",
         "docs_fts",
+        "docs_meta",
         "docs_vec",
     ] {
         assert!(names.iter().any(|name| name == required), "{names:?}");
@@ -208,35 +207,30 @@ fn tc_13_tc_15_tc_174_shadow_tables() {
 
 #[test]
 fn tc_14_second_table_has_its_own_shadows() {
-    let rows = ok(
-        "CREATE VIRTUAL TABLE docs USING ragite;
+    let rows = ok("CREATE VIRTUAL TABLE docs USING ragite;
          CREATE VIRTUAL TABLE notes USING ragite;
          INSERT INTO notes(text) VALUES ('note');
          SELECT
            (SELECT count(*) FROM sqlite_master WHERE name GLOB 'notes_*') AS notes,
-           (SELECT count(*) FROM docs_documents) AS docs;",
-    );
+           (SELECT count(*) FROM docs_documents) AS docs;");
     assert!(cell(&rows, 0, "notes").parse::<i64>().unwrap() >= 5);
     assert_eq!(cell(&rows, 0, "docs"), "0");
 }
 
 #[test]
 fn tc_17_tc_50_rows_share_chunk_id() {
-    let rows = ok(
-        "CREATE VIRTUAL TABLE docs USING ragite;
+    let rows = ok("CREATE VIRTUAL TABLE docs USING ragite;
          INSERT INTO docs(text, source) VALUES ('hello', 'manual');
          SELECT c.chunk_id AS chunk_id, v.rowid AS vec_row, f.rowid AS fts_row
          FROM docs_chunk_rows c, docs_vec v, docs_fts f
-         WHERE v.rowid = c.chunk_id AND f.rowid = c.chunk_id;",
-    );
+         WHERE v.rowid = c.chunk_id AND f.rowid = c.chunk_id;");
     assert_eq!(cell(&rows, 0, "chunk_id"), cell(&rows, 0, "vec_row"));
     assert_eq!(cell(&rows, 0, "chunk_id"), cell(&rows, 0, "fts_row"));
 }
 
 #[test]
 fn tc_18_rollback_removes_the_insert() {
-    let rows = ok(
-        "CREATE VIRTUAL TABLE docs USING ragite;
+    let rows = ok("CREATE VIRTUAL TABLE docs USING ragite;
          BEGIN;
          INSERT INTO docs(text) VALUES ('hello');
          ROLLBACK;
@@ -244,8 +238,7 @@ fn tc_18_rollback_removes_the_insert() {
            (SELECT count(*) FROM docs_documents) AS docs,
            (SELECT count(*) FROM docs_chunk_rows) AS chunks,
            (SELECT count(*) FROM docs_vec) AS vecs,
-           (SELECT count(*) FROM docs_fts) AS fts;",
-    );
+           (SELECT count(*) FROM docs_fts) AS fts;");
     assert_eq!(cell(&rows, 0, "docs"), "0");
     assert_eq!(cell(&rows, 0, "chunks"), "0");
     assert_eq!(cell(&rows, 0, "vecs"), "0");
@@ -254,12 +247,10 @@ fn tc_18_rollback_removes_the_insert() {
 
 #[test]
 fn tc_33_tc_34_tc_35_tc_45_plain_chunk_shape() {
-    let rows = ok(
-        "CREATE VIRTUAL TABLE docs USING ragite;
+    let rows = ok("CREATE VIRTUAL TABLE docs USING ragite;
          INSERT INTO docs(text, source) VALUES ('hello', 's');
          SELECT chunk, doc_id, source, start, end, heading_path, meta_json, score
-         FROM docs_chunks;",
-    );
+         FROM docs_chunks;");
     assert_eq!(cell(&rows, 0, "chunk"), "hello");
     assert_eq!(cell(&rows, 0, "doc_id"), "1");
     assert_eq!(cell(&rows, 0, "source"), "s");
@@ -272,16 +263,14 @@ fn tc_33_tc_34_tc_35_tc_45_plain_chunk_shape() {
 
 #[test]
 fn tc_51_join_vector_back_to_text() {
-    let rows = ok(
-        "CREATE VIRTUAL TABLE docs USING ragite;
+    let rows = ok("CREATE VIRTUAL TABLE docs USING ragite;
          INSERT INTO docs(text, source) VALUES ('hello', 'manual');
          SELECT c.text AS text, d.source AS source, c.start AS start, c.end AS end
          FROM docs_vec v
          JOIN docs_chunk_rows c ON c.chunk_id = v.rowid
          JOIN docs_documents d ON d.doc_id = c.doc_id
          WHERE v.embedding MATCH (SELECT embedding FROM docs_vec LIMIT 1)
-           AND k = 1;",
-    );
+           AND k = 1;");
     assert_eq!(cell(&rows, 0, "text"), "hello");
     assert_eq!(cell(&rows, 0, "source"), "manual");
     assert_eq!(cell(&rows, 0, "start"), "0");
@@ -290,10 +279,10 @@ fn tc_51_join_vector_back_to_text() {
 
 #[test]
 fn tc_66_tc_192_fts_and_vec_definitions() {
-    let rows = ok(
-        "CREATE VIRTUAL TABLE docs USING ragite;
-         SELECT name, sql FROM sqlite_master WHERE name IN ('docs_fts', 'docs_vec');",
-    );
+    let rows = ok("CREATE VIRTUAL TABLE docs USING ragite;
+         SELECT name, sql FROM sqlite_master WHERE name IN ('docs_fts', 'docs_vec')
+         UNION ALL
+         SELECT 'docs_meta', 'dimension ' || dimension FROM docs_meta;");
     let fts = rows
         .as_array()
         .unwrap()
@@ -316,23 +305,32 @@ fn tc_66_tc_192_fts_and_vec_definitions() {
         .to_ascii_lowercase();
     assert!(vec_sql.contains("vec0"), "{vec_sql}");
     assert!(vec_sql.contains("cosine"), "{vec_sql}");
-    assert!(vec_sql.contains("float[512]"), "{vec_sql}");
+    let dimension = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["name"] == "docs_meta")
+        .unwrap()["sql"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let dimension = dimension.split_whitespace().nth(1).expect("dimension row");
+    assert!(
+        vec_sql.contains(&format!("float[{dimension}]")),
+        "{vec_sql}"
+    );
 }
 
 #[test]
 fn tc_73_tc_74_tc_109_tc_245_companion_is_read_only() {
-    let message = err(
-        "CREATE VIRTUAL TABLE docs USING ragite;
-         INSERT INTO docs_chunks(chunk) VALUES ('no');",
-    );
+    let message = err("CREATE VIRTUAL TABLE docs USING ragite;
+         INSERT INTO docs_chunks(chunk) VALUES ('no');");
     assert!(message.contains("docs_chunks"), "{message}");
-    let out = sql(
-        ".bail off
+    let out = sql(".bail off
          CREATE VIRTUAL TABLE docs USING ragite;
          DROP TABLE docs_chunks;
          SELECT count(*) AS n FROM docs;
-         SELECT count(*) AS n FROM docs_chunks;",
-    );
+         SELECT count(*) AS n FROM docs_chunks;");
     assert!(!out.status, "drop was expected to fail: {}", out.stderr);
     assert!(
         out.stderr.to_ascii_lowercase().contains("logic error"),
@@ -346,13 +344,11 @@ fn tc_73_tc_74_tc_109_tc_245_companion_is_read_only() {
 
 #[test]
 fn tc_82_tc_88_tc_217_tc_218_declared_columns() {
-    let rows = ok(
-        "CREATE VIRTUAL TABLE docs USING ragite;
+    let rows = ok("CREATE VIRTUAL TABLE docs USING ragite;
          SELECT 'docs' AS surface, cid, name, type FROM pragma_table_info('docs')
          UNION ALL
          SELECT 'chunks', cid, name, type FROM pragma_table_info('docs_chunks')
-         ORDER BY surface, cid;"
-    );
+         ORDER BY surface, cid;");
     let docs: Vec<(String, String)> = rows
         .as_array()
         .unwrap()
@@ -376,74 +372,54 @@ fn tc_82_tc_88_tc_217_tc_218_declared_columns() {
             ("score".into(), "REAL".into()),
         ]
     );
-    let message = err(
-        "CREATE VIRTUAL TABLE docs USING ragite;
-         SELECT format FROM docs_chunks;",
-    );
+    let message = err("CREATE VIRTUAL TABLE docs USING ragite;
+         SELECT format FROM docs_chunks;");
     assert!(!message.is_empty());
-    let message = err(
-        "CREATE VIRTUAL TABLE docs USING ragite;
-         SELECT meta_json FROM docs;",
-    );
+    let message = err("CREATE VIRTUAL TABLE docs USING ragite;
+         SELECT meta_json FROM docs;");
     assert!(!message.is_empty());
 }
 
 #[test]
 fn tc_107_existing_companion_blocks_create() {
-    let message = err(
-        "CREATE TABLE docs_chunks(x);
-         CREATE VIRTUAL TABLE docs USING ragite;",
-    );
+    let message = err("CREATE TABLE docs_chunks(x);
+         CREATE VIRTUAL TABLE docs USING ragite;");
     assert!(message.contains("docs_chunks"), "{message}");
-    let rows = ok(
-        "CREATE TABLE docs_chunks(x);
+    let rows = ok("CREATE TABLE docs_chunks(x);
          SELECT
            (SELECT count(*) FROM sqlite_master WHERE name = 'docs_documents') AS docs,
-           (SELECT count(*) FROM docs_chunks) AS still;",
-    );
+           (SELECT count(*) FROM docs_chunks) AS still;");
     assert_eq!(cell(&rows, 0, "docs"), "0");
     assert_eq!(cell(&rows, 0, "still"), "0");
 }
 
 #[test]
 fn tc_108_existing_fts_blocks_create() {
-    let message = err(
-        "CREATE VIRTUAL TABLE docs_fts USING fts5(text);
-         CREATE VIRTUAL TABLE docs USING ragite;",
-    );
+    let message = err("CREATE VIRTUAL TABLE docs_fts USING fts5(text);
+         CREATE VIRTUAL TABLE docs USING ragite;");
     assert!(message.contains("docs_fts"), "{message}");
-    let rows = ok(
-        "CREATE VIRTUAL TABLE docs_fts USING fts5(text);
+    let rows = ok("CREATE VIRTUAL TABLE docs_fts USING fts5(text);
          SELECT count(*) AS n FROM sqlite_master
-         WHERE name IN ('docs', 'docs_chunks', 'docs_documents');",
-    );
+         WHERE name IN ('docs', 'docs_chunks', 'docs_documents');");
     assert_eq!(cell(&rows, 0, "n"), "0");
 }
 
 #[test]
 fn tc_172_tc_190_tc_191_ids_start_at_one() {
-    let rows = ok(
-        "CREATE VIRTUAL TABLE docs USING ragite;
+    let rows = ok("CREATE VIRTUAL TABLE docs USING ragite;
          INSERT INTO docs(text) VALUES ('hello');
-         SELECT rowid, doc_id FROM docs;",
-    );
+         SELECT rowid, doc_id FROM docs;");
     assert_eq!(cell(&rows, 0, "rowid"), "1");
     assert_eq!(cell(&rows, 0, "doc_id"), "1");
-    let rows = ok(
-        "CREATE VIRTUAL TABLE docs USING ragite;
+    let rows = ok("CREATE VIRTUAL TABLE docs USING ragite;
          INSERT INTO docs(text) VALUES ('hello');
-         SELECT rowid FROM docs_chunks;",
-    );
+         SELECT rowid FROM docs_chunks;");
     assert_eq!(cell(&rows, 0, "rowid"), "1");
-    let message = err(
-        "CREATE VIRTUAL TABLE docs USING ragite;
-         SELECT chunk_id FROM docs;",
-    );
+    let message = err("CREATE VIRTUAL TABLE docs USING ragite;
+         SELECT chunk_id FROM docs;");
     assert!(!message.is_empty());
-    let message = err(
-        "CREATE VIRTUAL TABLE docs USING ragite;
-         SELECT chunk_id FROM docs_chunks;",
-    );
+    let message = err("CREATE VIRTUAL TABLE docs USING ragite;
+         SELECT chunk_id FROM docs_chunks;");
     assert!(!message.is_empty());
 }
 
@@ -490,20 +466,25 @@ fn tc_213_tc_214_tc_215_main_temp_and_attached() {
     };
     let main = names("main");
     assert!(main.contains(&"docs_chunks".to_string()), "{main:?}");
-    assert!(main.iter().all(|name| !name.starts_with("scratch")), "{main:?}");
+    assert!(
+        main.iter().all(|name| !name.starts_with("scratch")),
+        "{main:?}"
+    );
     let temp = names("temp");
     assert!(temp.contains(&"scratch_chunks".to_string()), "{temp:?}");
     let archive = names("archive");
     assert!(archive.contains(&"docs".to_string()), "{archive:?}");
     assert!(archive.contains(&"docs_chunks".to_string()), "{archive:?}");
-    assert!(archive.iter().all(|name| !name.contains('.')), "{archive:?}");
+    assert!(
+        archive.iter().all(|name| !name.contains('.')),
+        "{archive:?}"
+    );
     let _ = std::fs::remove_file(&dir);
 }
 
 #[test]
 fn tc_242_rename_is_refused_and_the_old_name_still_works() {
-    let out = sql(
-        ".bail off
+    let out = sql(".bail off
          CREATE VIRTUAL TABLE docs USING ragite;
          INSERT INTO docs(text) VALUES ('before rename');
          ALTER TABLE docs RENAME TO docs9;
@@ -512,8 +493,7 @@ fn tc_242_rename_is_refused_and_the_old_name_still_works() {
          ALTER TABLE docs_chunks RENAME TO chunks9;
          SELECT chunk FROM docs_chunks;
          DROP TABLE docs;
-         SELECT count(*) AS left FROM sqlite_master WHERE name GLOB 'docs*';",
-    );
+         SELECT count(*) AS left FROM sqlite_master WHERE name GLOB 'docs*';");
     assert!(!out.status, "rename was expected to fail: {}", out.stderr);
     assert!(
         out.stderr.contains("rename is not accepted"),
@@ -529,16 +509,14 @@ fn tc_242_rename_is_refused_and_the_old_name_still_works() {
 
 #[test]
 fn tc_243_caller_cannot_create_a_companion() {
-    let out = sql(
-        ".bail off
+    let out = sql(".bail off
          CREATE VIRTUAL TABLE docs USING ragite;
          CREATE VIRTUAL TABLE evil USING ragite(companion=1, parent=docs);
          SELECT count(*) AS n FROM sqlite_master WHERE name = 'evil';
          CREATE VIRTUAL TABLE other USING ragite(parent=docs);
          SELECT count(*) AS n FROM sqlite_master WHERE name = 'other';
          SELECT count(*) AS n FROM docs;
-         SELECT count(*) AS n FROM docs_chunks;",
-    );
+         SELECT count(*) AS n FROM docs_chunks;");
     assert!(!out.status, "{}", out.stderr);
     assert!(
         out.stderr.contains("argument is not accepted: companion"),
@@ -592,13 +570,11 @@ fn tc_243_caller_cannot_create_a_companion() {
 
 #[test]
 fn tc_247_real_text_keeps_its_fraction() {
-    let rows = ok(
-        "CREATE VIRTUAL TABLE docs USING ragite;
+    let rows = ok("CREATE VIRTUAL TABLE docs USING ragite;
          INSERT INTO docs(text, source) VALUES (3.7, -2.5);
          INSERT INTO docs(text) VALUES (4);
          SELECT text, source FROM docs ORDER BY doc_id;
-         SELECT chunk FROM docs_chunks ORDER BY doc_id;",
-    );
+         SELECT chunk FROM docs_chunks ORDER BY doc_id;");
     assert_eq!(cell(&rows, 0, "text"), "3.7");
     assert_eq!(cell(&rows, 0, "source"), "-2.5");
     assert_eq!(cell(&rows, 1, "text"), "4");

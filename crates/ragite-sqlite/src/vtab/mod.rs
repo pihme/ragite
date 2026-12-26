@@ -13,10 +13,11 @@ use libsqlite3_sys::{
     sqlite3_module, sqlite3_value, sqlite3_value_bytes, sqlite3_value_int64, sqlite3_value_text,
     sqlite3_value_type, sqlite3_vtab, sqlite3_vtab_cursor,
 };
-use ragite_core::{
-    BuiltinModel, TECHNICAL_ID, builtin_model, chunk_docling, chunk_html, chunk_markdown,
-    chunk_plain, sha256_hex,
+use ragite::{
+    Chunk, ChunkContext, ChunkInput, Connection, Document, Embedder, ModelDescriptor, Role,
+    embedding_text,
 };
+use ragite_embedding::EmbedError;
 
 use crate::sql::{self, Stmt};
 
@@ -88,10 +89,6 @@ struct Vtab {
     schema: String,
     doc_name: String,
     chunks: bool,
-    /// Connect-time result of `read_model_ok`. Writers re-read the shadow row,
-    /// because `<name>_model` can change without a reconnect.
-    #[allow(dead_code)]
-    model_ok: bool,
 }
 
 #[repr(C)]
@@ -176,7 +173,7 @@ unsafe extern "C" fn vtab_connect(
     guard(
         SQLITE_ERROR,
         AssertUnwindSafe(|| unsafe {
-            match connect(db, argc, argv, pp_vtab, false) {
+            match connect(db, argc, argv, pp_vtab) {
                 Ok(()) => SQLITE_OK,
                 Err(msg) => {
                     if !pz_err.is_null() {
@@ -211,23 +208,21 @@ unsafe fn create(
         }
     }
     if args.chunks {
-        return unsafe { connect(db, argc, argv, pp_vtab, false) };
+        return unsafe { connect(db, argc, argv, pp_vtab) };
     }
-    if let Err(err) = builtin_model() {
-        return Err(err);
-    }
-    let model_id = resolve_model(&args.model)?;
+    let descriptor = resolve_model(&args.model)?;
+    require_builtin(&descriptor)?;
     for name in shadows::occupied_names(&args.table) {
         if sql::exists(db, &args.schema, &name)? {
             return Err(format!("name already exists: {name}"));
         }
     }
-    if let Err(err) = shadows::create_shadows(db, &args.schema, &args.table, &model_id) {
-        let _ = shadows::destroy_shadows(db, &args.schema, &args.table);
+    if let Err(err) = shadows::create_storage(db, &args.schema, &args.table, &descriptor) {
+        let _ = shadows::destroy_storage(db, &args.schema, &args.table);
         return Err(err);
     }
-    if let Err(err) = unsafe { connect(db, argc, argv, pp_vtab, true) } {
-        let _ = shadows::destroy_shadows(db, &args.schema, &args.table);
+    if let Err(err) = unsafe { connect(db, argc, argv, pp_vtab) } {
+        let _ = shadows::destroy_storage(db, &args.schema, &args.table);
         return Err(err);
     }
     Ok(())
@@ -260,16 +255,8 @@ unsafe fn connect(
     argc: c_int,
     argv: *const *const c_char,
     pp_vtab: *mut *mut sqlite3_vtab,
-    just_created: bool,
 ) -> Result<(), String> {
     let args = read_args(argc, argv)?;
-    let model_ok = if args.chunks {
-        read_model_ok(db, &args.schema, &args.table).unwrap_or(false)
-    } else if just_created {
-        true
-    } else {
-        read_model_ok(db, &args.schema, &args.table)?
-    };
     let schema_sql = declared_schema(args.chunks, &args.vtab_name);
     let c_schema =
         std::ffi::CString::new(schema_sql).map_err(|_| "table name contains a nul".to_string())?;
@@ -283,7 +270,6 @@ unsafe fn connect(
         schema: args.schema,
         doc_name: args.table,
         chunks: args.chunks,
-        model_ok,
     });
     unsafe {
         *pp_vtab = Box::into_raw(vtab).cast();
@@ -296,32 +282,64 @@ pub(crate) fn stored_technical_id(
     schema: &str,
     table: &str,
 ) -> Result<String, String> {
-    let sql = format!(
-        "SELECT technical_id FROM {}",
-        shadows::tables(schema, table).model
-    );
-    let stmt = Stmt::prepare(db, &sql)?;
-    if !stmt.step()? {
-        return Err(format!("stored model is missing: {table}"));
-    }
-    Ok(stmt.column_text(0).unwrap_or_default())
+    shadows::stored_model_id(db, schema, table)
 }
 
-fn read_model_ok(db: *mut sqlite3, schema: &str, table: &str) -> Result<bool, String> {
-    let stored = stored_technical_id(db, schema, table)?;
-    Ok(stored == TECHNICAL_ID && builtin_model().is_ok())
-}
-
-pub(crate) fn require_stored_model(
+/// The descriptor stored in `<name>_meta` (REQ-130, REQ-139).
+pub(crate) fn stored_descriptor(
     db: *mut sqlite3,
     schema: &str,
     table: &str,
-) -> Result<&'static BuiltinModel, String> {
-    let stored = stored_technical_id(db, schema, table)?;
-    if stored != TECHNICAL_ID {
-        return Err(format!("model cannot be loaded: {stored}"));
+) -> Result<ModelDescriptor, String> {
+    shadows::read_descriptor(db, schema, table)
+}
+
+/// The built-in model for a Table's stored descriptor (REQ-130, REQ-138).
+///
+/// The extension accepts only built-in models. A descriptor whose model code
+/// is not in this build fails; `SELECT` of stored columns still works.
+pub(crate) fn require_builtin(
+    descriptor: &ModelDescriptor,
+) -> Result<&'static dyn Embedder, String> {
+    match ragite_models::embedder_for(descriptor.id()) {
+        Some(Ok(embedder)) => {
+            let builtin = embedder.descriptor();
+            if builtin.dimension() != descriptor.dimension() {
+                return Err(format!(
+                    "model cannot be loaded: {} has dimension {}, table expects {}",
+                    descriptor.id(),
+                    builtin.dimension(),
+                    descriptor.dimension()
+                ));
+            }
+            Ok(embedder)
+        }
+        Some(Err(err)) => Err(model_error(&err)),
+        None => Err(format!("model cannot be loaded: {}", descriptor.id())),
     }
-    builtin_model()
+}
+
+fn model_error(err: &EmbedError) -> String {
+    let message = err.message();
+    if message.starts_with("model cannot be loaded") {
+        message.to_string()
+    } else {
+        format!("model cannot be loaded: {message}")
+    }
+}
+
+/// The stored descriptor, opened as a shared-engine Table in the vtab schema.
+pub(crate) fn open_shared(
+    db: *mut sqlite3,
+    schema: &str,
+    table: &str,
+) -> Result<ragite::Table, String> {
+    let conn = connection(db);
+    ragite::open_table_in(&conn, Some(schema), table).map_err(|err| err.to_string())
+}
+
+pub(crate) fn connection(db: *mut sqlite3) -> Connection {
+    unsafe { Connection::from_raw(db.cast()) }
 }
 
 struct Args {
@@ -397,12 +415,16 @@ fn read_args(argc: c_int, argv: *const *const c_char) -> Result<Args, String> {
     })
 }
 
-fn resolve_model(model: &Option<String>) -> Result<String, String> {
+fn resolve_model(model: &Option<String>) -> Result<ModelDescriptor, String> {
     let Some(value) = model else {
-        return Ok(TECHNICAL_ID.to_string());
+        return ragite_models::default_model()
+            .ok_or_else(|| "no built-in model is compiled into this build".to_string());
     };
     accept_model_id(value)?;
-    Ok(value.clone())
+    ragite_models::available_models()
+        .into_iter()
+        .find(|descriptor| descriptor.id() == value)
+        .ok_or_else(|| format!("model cannot be loaded: {value}"))
 }
 
 pub(crate) fn accept_model_id(value: &str) -> Result<(), String> {
@@ -415,10 +437,13 @@ pub(crate) fn accept_model_id(value: &str) -> Result<(), String> {
     if value.contains("://") || value.contains('/') || value.contains('\\') {
         return Err(format!("model is not accepted: {value}"));
     }
-    if value != TECHNICAL_ID {
+    let Some(descriptor) = ragite_models::available_models()
+        .into_iter()
+        .find(|descriptor| descriptor.id() == value)
+    else {
         return Err(format!("model cannot be loaded: {value}"));
-    }
-    builtin_model()?;
+    };
+    require_builtin(&descriptor)?;
     Ok(())
 }
 
@@ -592,7 +617,7 @@ unsafe fn destroy(vtab: *mut sqlite3_vtab) -> c_int {
     let schema = table.schema.clone();
     let name = table.doc_name.clone();
     let db = table.db;
-    if let Err(err) = shadows::destroy_shadows(db, &schema, &name) {
+    if let Err(err) = shadows::destroy_storage(db, &schema, &name) {
         set_vtab_error(vtab, &format!("drop failed: {err}"));
         return SQLITE_ERROR;
     }
@@ -912,9 +937,7 @@ unsafe fn update(
         let text = require_text(text)?;
         let source = source.unwrap_or_default();
         let format = canonical_format(format.as_deref())?;
-        let hash = hash.unwrap_or_else(|| sha256_hex(&text));
-        require_model(table)?;
-        let doc_id = insert_document(table, &text, &source, &format, &hash)?;
+        let doc_id = insert_document(table, &text, &source, &format, hash)?;
         if !p_rowid.is_null() {
             unsafe { *p_rowid = doc_id };
         }
@@ -942,10 +965,6 @@ fn require_text(text: Option<String>) -> Result<String, String> {
     }
 }
 
-fn require_model(table: &Vtab) -> Result<&'static BuiltinModel, String> {
-    require_stored_model(table.db, &table.schema, &table.doc_name)
-}
-
 fn canonical_format(format: Option<&str>) -> Result<String, String> {
     let Some(format) = format else {
         return Ok("text/plain".to_string());
@@ -966,54 +985,96 @@ fn insert_document(
     text: &str,
     source: &str,
     format: &str,
-    hash: &str,
+    hash: Option<String>,
 ) -> Result<i64, String> {
-    let documents = shadows::tables(&table.schema, &table.doc_name).documents;
-    let stmt = Stmt::prepare(
-        table.db,
-        &format!("INSERT INTO {documents} (source, text, format, hash) VALUES (?1, ?2, ?3, ?4)"),
-    )?;
-    stmt.bind_text(1, source)?;
-    stmt.bind_text(2, text)?;
-    stmt.bind_text(3, format)?;
-    stmt.bind_text(4, hash)?;
-    stmt.step()?;
-    let doc_id = sql::last_insert_rowid(table.db);
-    write_chunks(table, doc_id, text, format)?;
+    let shared = open_shared(table.db, &table.schema, &table.doc_name)?;
+    let descriptor = shared.descriptor().clone();
+    let embedder = require_builtin(&descriptor)?;
+    let (chunks, vectors) = prepare_chunks(embedder, text, source, format)?;
+    let inputs = chunk_inputs(&chunks, &vectors, descriptor.id());
+    let conn = connection(table.db);
+    let document = Document {
+        source,
+        text,
+        format,
+    };
+    let doc_id = ragite::insert_document(&conn, &shared, &document, &inputs)
+        .map_err(|err| err.to_string())?;
+    set_hash(table, doc_id, hash.as_deref())?;
     Ok(doc_id)
 }
 
-fn write_chunks(table: &Vtab, doc_id: i64, text: &str, format: &str) -> Result<(), String> {
-    let model = builtin_model()?;
-    let chunks = match format {
-        "text/markdown" => chunk_markdown(text),
-        "text/html" => chunk_html(text),
-        "application/vnd.docling.document+json" => chunk_docling(text)?,
-        _ => chunk_plain(text),
-    };
-    for chunk in chunks {
-        shadows::insert_chunk(
-            table.db,
-            &table.schema,
-            &table.doc_name,
-            doc_id,
-            &chunk,
-            model,
-        )?;
+/// Cut a Document with the built-in chunkers and embed each Chunk (REQ-138).
+///
+/// The item title is absent on the SQL surface, so no title entry is added to
+/// a heading path. Each Chunk is embedded with the built-in passage role and
+/// the text the engine stores for full-text search (REQ-131, REQ-133).
+fn prepare_chunks(
+    embedder: &dyn Embedder,
+    text: &str,
+    source: &str,
+    format: &str,
+) -> Result<(Vec<Chunk>, Vec<Vec<f32>>), String> {
+    let context = ragite::Context::new();
+    let chunks = context
+        .prepare(&ChunkContext {
+            title: None,
+            source: source.to_string(),
+            format: format.to_string(),
+            text: text.to_string(),
+        })
+        .map_err(|err| err.to_string())?;
+    let mut vectors = Vec::with_capacity(chunks.len());
+    for chunk in &chunks {
+        let indexed = embedding_text(&chunk.heading_path, &chunk.text);
+        let vector = embedder
+            .embed(&indexed, Role::Passage)
+            .map_err(|err| err.message().to_string())?;
+        vectors.push(vector);
     }
+    Ok((chunks, vectors))
+}
+
+fn chunk_inputs<'a>(
+    chunks: &'a [Chunk],
+    vectors: &'a [Vec<f32>],
+    model_id: &'a str,
+) -> Vec<ChunkInput<'a>> {
+    chunks
+        .iter()
+        .zip(vectors)
+        .map(|(chunk, vector)| ChunkInput {
+            text: &chunk.text,
+            start: chunk.start,
+            end: chunk.end,
+            heading_path: &chunk.heading_path,
+            meta_json: chunk.meta_json.as_deref(),
+            model_id,
+            embedding: vector,
+        })
+        .collect()
+}
+
+/// Store the caller-supplied `hash` when it is not NULL.
+fn set_hash(table: &Vtab, doc_id: i64, hash: Option<&str>) -> Result<(), String> {
+    let Some(hash) = hash else {
+        return Ok(());
+    };
+    let documents = shadows::tables(&table.schema, &table.doc_name).documents;
+    let stmt = Stmt::prepare(
+        table.db,
+        &format!("UPDATE {documents} SET hash = ?1 WHERE doc_id = ?2"),
+    )?;
+    stmt.bind_text(1, hash)?;
+    stmt.bind_i64(2, doc_id)?;
+    stmt.step()?;
     Ok(())
 }
 
 fn delete_document(table: &Vtab, doc_id: i64) -> Result<(), String> {
-    shadows::delete_chunks(table.db, &table.schema, &table.doc_name, doc_id)?;
-    let documents = shadows::tables(&table.schema, &table.doc_name).documents;
-    let stmt = Stmt::prepare(
-        table.db,
-        &format!("DELETE FROM {documents} WHERE doc_id = ?1"),
-    )?;
-    stmt.bind_i64(1, doc_id)?;
-    stmt.step()?;
-    Ok(())
+    let shared = open_shared(table.db, &table.schema, &table.doc_name)?;
+    let conn = connection(table.db);
+    ragite::delete_document(&conn, &shared, doc_id).map_err(|err| err.to_string())
 }
 
 fn update_document(
@@ -1027,7 +1088,7 @@ fn update_document(
     let documents = shadows::tables(&table.schema, &table.doc_name).documents;
     let stmt = Stmt::prepare(
         table.db,
-        &format!("SELECT text, format, hash FROM {documents} WHERE doc_id = ?1"),
+        &format!("SELECT text, format FROM {documents} WHERE doc_id = ?1"),
     )?;
     stmt.bind_i64(1, doc_id)?;
     if !stmt.step()? {
@@ -1035,29 +1096,35 @@ fn update_document(
     }
     let old_text = stmt.column_text(0).unwrap_or_default();
     let old_format = stmt.column_text(1).unwrap_or_default();
-    let old_hash = stmt.column_text(2).unwrap_or_default();
-    let hash = hash.unwrap_or_else(|| sha256_hex(text));
     let rechunk = old_text != text || old_format != format;
     if rechunk {
-        require_model(table)?;
+        let shared = open_shared(table.db, &table.schema, &table.doc_name)?;
+        let descriptor = shared.descriptor().clone();
+        let embedder = require_builtin(&descriptor)?;
+        let (chunks, vectors) = prepare_chunks(embedder, text, source, format)?;
+        let inputs = chunk_inputs(&chunks, &vectors, descriptor.id());
+        let conn = connection(table.db);
+        let document = Document {
+            source,
+            text,
+            format,
+        };
+        ragite::replace_document(&conn, &shared, doc_id, &document, &inputs)
+            .map_err(|err| err.to_string())?;
+        set_hash(table, doc_id, hash.as_deref())?;
+        return Ok(());
     }
     let stmt = Stmt::prepare(
         table.db,
-        &format!(
-            "UPDATE {documents} SET source = ?1, text = ?2, format = ?3, hash = ?4 WHERE doc_id = ?5"
-        ),
+        &format!("UPDATE {documents} SET source = ?1, hash = COALESCE(?2, hash) WHERE doc_id = ?3"),
     )?;
     stmt.bind_text(1, source)?;
-    stmt.bind_text(2, text)?;
-    stmt.bind_text(3, format)?;
-    stmt.bind_text(4, &hash)?;
-    stmt.bind_i64(5, doc_id)?;
-    stmt.step()?;
-    if rechunk {
-        shadows::delete_chunks(table.db, &table.schema, &table.doc_name, doc_id)?;
-        write_chunks(table, doc_id, text, format)?;
+    match hash.as_deref() {
+        Some(hash) => stmt.bind_text(2, hash)?,
+        None => stmt.bind_null(2)?,
     }
-    let _ = old_hash;
+    stmt.bind_i64(3, doc_id)?;
+    stmt.step()?;
     Ok(())
 }
 

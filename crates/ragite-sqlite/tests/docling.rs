@@ -374,7 +374,9 @@ fn tc_183_element_ref_is_not_an_fts_hit() {
         .filter(|row| row.get("text").is_some())
         .map(|row| row["text"].as_str().unwrap())
         .collect();
-    assert_eq!(hits, vec!["Onlyheading"]);
+    // The heading path is part of the full-text index (REQ-133), so the body
+    // Chunk under the title also matches. The element reference does not.
+    assert_eq!(hits, vec!["Onlyheading", "Hello"]);
     let counts: Vec<String> = rows
         .as_array()
         .unwrap()

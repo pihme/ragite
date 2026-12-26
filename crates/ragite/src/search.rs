@@ -144,10 +144,75 @@ pub struct ChunkHit {
     pub meta_json: Option<String>,
 }
 
-struct FusedChunk {
-    chunk_id: i64,
-    doc_id: i64,
-    score: f64,
+/// One fused Chunk before rows are ordered for a search surface.
+///
+/// The virtual-table adapter in `ragite-sqlite` uses this together with
+/// [`reciprocal_rank_fusion`], [`order_fused_chunks`] and
+/// [`best_document_scores`] for its SQL-constrained search (REQ-125).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FusedChunk {
+    /// The Chunk id.
+    pub chunk_id: i64,
+    /// The Document the Chunk belongs to.
+    pub doc_id: i64,
+    /// The fused Score.
+    pub score: f64,
+}
+
+/// Fuse two best-first rankings with Reciprocal Rank Fusion, k = 60.
+///
+/// Position 0 is rank 1, so its term is `1/61`. A Chunk on both lists sums its
+/// terms; a Chunk on one list still scores. A repeated id keeps the rank of its
+/// first occurrence (REQ-132).
+pub fn reciprocal_rank_fusion(vector: &[i64], full_text: &[i64]) -> Vec<(i64, f64)> {
+    let mut scores: HashMap<i64, f64> = HashMap::new();
+    for ids in [vector, full_text] {
+        let mut seen = HashSet::new();
+        for (index, id) in ids.iter().enumerate() {
+            if !seen.insert(*id) {
+                continue;
+            }
+            *scores.entry(*id).or_insert(0.0) += 1.0 / (RRF_K + index as f64 + 1.0);
+        }
+    }
+    scores.into_iter().collect()
+}
+
+/// Highest Score first. Equal Scores break by Document id, then Chunk id.
+pub fn order_fused_chunks(chunks: &mut [FusedChunk]) {
+    chunks.sort_by(|left, right| {
+        right
+            .score
+            .partial_cmp(&left.score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then(left.doc_id.cmp(&right.doc_id))
+            .then(left.chunk_id.cmp(&right.chunk_id))
+    });
+}
+
+/// One Score per Document: the best Chunk Score, not a sum.
+///
+/// Highest Score first. Equal Scores break by Document id (REQ-119, REQ-144).
+pub fn best_document_scores(chunks: &[FusedChunk]) -> Vec<(i64, f64)> {
+    let mut best: HashMap<i64, f64> = HashMap::new();
+    for chunk in chunks {
+        best.entry(chunk.doc_id)
+            .and_modify(|score| {
+                if chunk.score > *score {
+                    *score = chunk.score;
+                }
+            })
+            .or_insert(chunk.score);
+    }
+    let mut rows: Vec<(i64, f64)> = best.into_iter().collect();
+    rows.sort_by(|left, right| {
+        right
+            .1
+            .partial_cmp(&left.1)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then(left.0.cmp(&right.0))
+    });
+    rows
 }
 
 /// Search a Table's Chunks with vector and full-text ranking fused.
@@ -300,14 +365,7 @@ fn search_all_chunks(
         None => Vec::new(),
     };
     let mut fused = attach_doc_ids(conn, table, reciprocal_rank_fusion(&vector, &full_text))?;
-    fused.sort_by(|left, right| {
-        right
-            .score
-            .partial_cmp(&left.score)
-            .unwrap_or(std::cmp::Ordering::Equal)
-            .then(left.doc_id.cmp(&right.doc_id))
-            .then(left.chunk_id.cmp(&right.chunk_id))
-    });
+    order_fused_chunks(&mut fused);
     load_hits(conn, table, &fused)
 }
 
@@ -318,7 +376,7 @@ fn vector_ids(
     depth: usize,
     candidate: Option<&CandidateFilter<'_>>,
 ) -> Result<Vec<i64>, Error> {
-    let vec_table = quote_ident(&table.vec_table());
+    let vec_table = table.storage(&table.vec_table());
     let (prefix, restriction) = candidate_parts(candidate, table);
     let stmt = Stmt::prepare(
         conn.db(),
@@ -359,13 +417,15 @@ fn fts_ids(
     if tokens.is_empty() {
         return Ok(Vec::new());
     }
-    let fts = quote_ident(&table.fts_table());
+    let fts = table.storage(&table.fts_table());
+    // MATCH and bm25() name the FTS table without a schema prefix.
+    let fts_bare = quote_ident(&table.fts_table());
     let (prefix, restriction) = candidate_parts(candidate, table);
     let stmt = Stmt::prepare(
         conn.db(),
         &format!(
-            "{prefix}SELECT rowid FROM {fts} WHERE {fts} MATCH {PARAM_FTS}{restriction} \
-             ORDER BY bm25({fts}) LIMIT {PARAM_DEPTH}"
+            "{prefix}SELECT rowid FROM {fts} WHERE {fts_bare} MATCH {PARAM_FTS}{restriction} \
+             ORDER BY bm25({fts_bare}) LIMIT {PARAM_DEPTH}"
         ),
     )?;
     bind_candidate_params(&stmt, candidate)?;
@@ -388,14 +448,14 @@ fn candidate_parts(candidate: Option<&CandidateFilter<'_>>, table: &Table) -> (S
     let body = match candidate.sql {
         CandidateSql::Query(sql) => strip_sql_terminator(sql).to_string(),
         CandidateSql::Predicate(sql) => {
-            let documents = quote_ident(&table.documents_table());
+            let documents = table.storage(&table.documents_table());
             format!(
                 "SELECT doc_id FROM {documents} WHERE ({})",
                 strip_sql_terminator(sql)
             )
         }
     };
-    let chunk_rows = quote_ident(&table.chunk_rows_table());
+    let chunk_rows = table.storage(&table.chunk_rows_table());
     let restriction = format!(
         " AND rowid IN (SELECT c.chunk_id FROM {chunk_rows} c \
          JOIN candidates cand ON cand.doc_id = c.doc_id)"
@@ -453,20 +513,6 @@ fn fts_and(tokens: &[String]) -> String {
     query
 }
 
-fn reciprocal_rank_fusion(vector: &[i64], full_text: &[i64]) -> Vec<(i64, f64)> {
-    let mut scores: HashMap<i64, f64> = HashMap::new();
-    for ids in [vector, full_text] {
-        let mut seen = HashSet::new();
-        for (index, id) in ids.iter().enumerate() {
-            if !seen.insert(*id) {
-                continue;
-            }
-            *scores.entry(*id).or_insert(0.0) += 1.0 / (RRF_K + index as f64 + 1.0);
-        }
-    }
-    scores.into_iter().collect()
-}
-
 fn attach_doc_ids(
     conn: &Connection,
     table: &Table,
@@ -476,7 +522,7 @@ fn attach_doc_ids(
         return Ok(Vec::new());
     }
     let ids: Vec<i64> = fused.iter().map(|(id, _)| *id).collect();
-    let chunk_rows = quote_ident(&table.chunk_rows_table());
+    let chunk_rows = table.storage(&table.chunk_rows_table());
     let stmt = Stmt::prepare(
         conn.db(),
         &format!(
@@ -510,8 +556,8 @@ fn load_hits(
         return Ok(Vec::new());
     }
     let ids: Vec<i64> = chunks.iter().map(|chunk| chunk.chunk_id).collect();
-    let chunk_rows = quote_ident(&table.chunk_rows_table());
-    let documents = quote_ident(&table.documents_table());
+    let chunk_rows = table.storage(&table.chunk_rows_table());
+    let documents = table.storage(&table.documents_table());
     let stmt = Stmt::prepare(
         conn.db(),
         &format!(

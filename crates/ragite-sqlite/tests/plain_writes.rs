@@ -432,7 +432,8 @@ fn tc_268_rollback_is_visible_to_match() {
          BEGIN;
          INSERT INTO docs(text, source) VALUES ('zebra stripes', 'b');
          ROLLBACK;
-         SELECT 'insert' AS step, count(*) AS n FROM docs_chunks WHERE docs_chunks MATCH 'zebra stripes';
+         SELECT 'insert' AS step, count(*) AS n FROM docs_chunks
+           WHERE docs_chunks MATCH 'zebra stripes' AND chunk = 'zebra stripes';
          SELECT 'kept' AS step, chunk FROM docs_chunks WHERE docs_chunks MATCH 'hello world';
          SELECT 'insert_fts' AS step, count(*) AS n FROM docs_fts WHERE docs_fts MATCH '\"zebra stripes\"';
          BEGIN;
@@ -451,9 +452,9 @@ fn tc_268_rollback_is_visible_to_match() {
     let step = |name: &str| -> Vec<&serde_json::Value> {
         rows.iter().filter(|r| r["step"] == name).collect()
     };
-    // The rolled-back Chunk is an exact match for this query, so a hit would mean
-    // it was still stored. "hello world" is farther than the maximum and is not
-    // a full-text hit, so the query returns no rows. The committed Chunk remains.
+    // The rolled-back Chunk is an exact match for this query, so a hit would
+    // mean it was still stored. The committed Chunk remains and may also come
+    // back from the vector side within the stored cutoff.
     assert_eq!(step("insert")[0]["n"], 0);
     assert_eq!(step("kept")[0]["chunk"], "hello world");
     assert_eq!(step("insert_fts")[0]["n"], 0);

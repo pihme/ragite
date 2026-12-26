@@ -14,17 +14,18 @@ use libsqlite3_sys::{
     sqlite3_create_module_v2, sqlite3_declare_vtab, sqlite3_module, sqlite3_result_blob,
     sqlite3_result_error, sqlite3_result_text, sqlite3_value, sqlite3_vtab, sqlite3_vtab_cursor,
 };
-use ragite_core::{MODEL_NAME, TECHNICAL_ID, builtin_model};
+use ragite_embedding::{Embedder, ModelDescriptor, Role};
+use ragite_models::available_models;
 
 use crate::sql::{self, Stmt};
-use crate::vtab::{self, accept_model_id, require_stored_model};
+use crate::vtab::{self, accept_model_id, require_builtin};
 
 const FUNC_FLAGS: c_int = SQLITE_UTF8 | SQLITE_DETERMINISTIC | SQLITE_INNOCUOUS;
 
 pub fn register(db: *mut sqlite3) -> Result<(), String> {
     register_catalog(db)?;
-    scalar(db, "ragite_list_models", scalar_technical_id)?;
-    scalar(db, "ragite_default_model", scalar_technical_id)?;
+    scalar(db, "ragite_list_models", scalar_default_model)?;
+    scalar(db, "ragite_default_model", scalar_default_model)?;
     scalar(db, "ragite_table_model", scalar_table_model)?;
     scalar(db, "ragite_embed", scalar_embed)?;
     scalar(db, "ragite_embed_model", scalar_embed_model)?;
@@ -204,7 +205,8 @@ unsafe extern "C" fn catalog_next(cursor: *mut sqlite3_vtab_cursor) -> c_int {
 
 unsafe extern "C" fn catalog_eof(cursor: *mut sqlite3_vtab_cursor) -> c_int {
     let cursor = unsafe { &*cursor.cast::<CatalogCursor>() };
-    i32::from(cursor.row >= 1)
+    let models = available_models();
+    i32::from(cursor.row as usize >= models.len())
 }
 
 unsafe extern "C" fn catalog_column(
@@ -213,28 +215,39 @@ unsafe extern "C" fn catalog_column(
     col: c_int,
 ) -> c_int {
     let cursor = unsafe { &*cursor.cast::<CatalogCursor>() };
-    if cursor.row != 0 {
+    let models = available_models();
+    let Some(descriptor) = models.get(cursor.row as usize) else {
         return SQLITE_ERROR;
-    }
+    };
     match col {
-        0 => result_text(ctx, MODEL_NAME),
-        1 => result_text(ctx, TECHNICAL_ID),
+        0 => result_text(ctx, model_name(descriptor)),
+        1 => result_text(ctx, descriptor.id()),
         _ => SQLITE_ERROR,
     }
 }
 
+/// The human-readable name of a built-in model: its id before the `@`.
+fn model_name(descriptor: &ModelDescriptor) -> &str {
+    descriptor
+        .id()
+        .split_once('@')
+        .map_or(descriptor.id(), |(name, _)| name)
+}
+
 unsafe extern "C" fn catalog_rowid(cursor: *mut sqlite3_vtab_cursor, p_rowid: *mut i64) -> c_int {
     let cursor = unsafe { &*cursor.cast::<CatalogCursor>() };
-    if cursor.row != 0 {
+    if cursor.row < 0 {
         return SQLITE_ERROR;
     }
     unsafe {
-        *p_rowid = 1;
+        *p_rowid = i64::from(cursor.row) + 1;
     }
     SQLITE_OK
 }
 
-unsafe extern "C" fn scalar_technical_id(
+/// The scalar spelling of the catalog: the build's default model id, or NULL
+/// when no built-in model feature is selected (REQ-130, REQ-143).
+unsafe extern "C" fn scalar_default_model(
     ctx: *mut sqlite3_context,
     argc: c_int,
     _argv: *mut *mut sqlite3_value,
@@ -244,7 +257,14 @@ unsafe extern "C" fn scalar_technical_id(
             result_error(ctx, "model catalog expects no arguments");
             return;
         }
-        result_text(ctx, TECHNICAL_ID);
+        match ragite_models::default_model() {
+            Some(descriptor) => {
+                result_text(ctx, descriptor.id());
+            }
+            None => {
+                unsafe { libsqlite3_sys::sqlite3_result_null(ctx) };
+            }
+        }
     });
 }
 
@@ -311,8 +331,9 @@ fn embed_table(
     let doc = find_document_table(db, &table)?;
     let role = parse_role(arg_text(argv, 2))?;
     let text = require_embed_text(arg_text(argv, 1))?;
-    let model = require_stored_model(db, &doc.schema, &doc.name)?;
-    Ok(model.embed_blob(&text, role))
+    let descriptor = vtab::stored_descriptor(db, &doc.schema, &doc.name)?;
+    let model = require_builtin(&descriptor)?;
+    embed(model, &text, role)
 }
 
 fn embed_model(argc: c_int, argv: *mut *mut sqlite3_value) -> Result<Vec<u8>, String> {
@@ -324,8 +345,12 @@ fn embed_model(argc: c_int, argv: *mut *mut sqlite3_value) -> Result<Vec<u8>, St
     accept_model_id(&identifier)?;
     let role = parse_role(arg_text(argv, 2))?;
     let text = require_embed_text(arg_text(argv, 1))?;
-    let model = builtin_model()?;
-    Ok(model.embed_blob(&text, role))
+    let descriptor = available_models()
+        .into_iter()
+        .find(|descriptor| descriptor.id() == identifier)
+        .ok_or_else(|| format!("model cannot be loaded: {identifier}"))?;
+    let model = require_builtin(&descriptor)?;
+    embed(model, &text, role)
 }
 
 fn expect_argc(argc: c_int, message: &str) -> Result<(), String> {
@@ -346,11 +371,22 @@ fn require_embed_text(text: Option<String>) -> Result<String, String> {
     }
 }
 
-fn parse_role(role: Option<String>) -> Result<ragite_core::Role, String> {
+fn embed(model: &dyn Embedder, text: &str, role: Role) -> Result<Vec<u8>, String> {
+    let vector = model
+        .embed(text, role)
+        .map_err(|err| err.message().to_string())?;
+    let mut bytes = Vec::with_capacity(vector.len() * 4);
+    for value in &vector {
+        bytes.extend_from_slice(&value.to_le_bytes());
+    }
+    Ok(bytes)
+}
+
+fn parse_role(role: Option<String>) -> Result<Role, String> {
     match role.as_deref() {
         None => Err("role is required".to_string()),
-        Some("query") => Ok(ragite_core::Role::Query),
-        Some("passage") => Ok(ragite_core::Role::Passage),
+        Some("query") => Ok(Role::Query),
+        Some("passage") => Ok(Role::Passage),
         Some("") => Err("role is not accepted: ''".to_string()),
         Some(other) => Err(format!("role is not accepted: {other}")),
     }

@@ -11,14 +11,19 @@ publish = false
 name = "ragite"
 crate-type = ["cdylib"]
 
+# The extension has no default built-in model (REQ-143). A release or CI build
+# selects the model explicitly, for example
+# `cargo build -p ragite-sqlite --features potion-multilingual-128M`.
 [features]
-default = ["builtin-model"]
-builtin-model = ["ragite-core/builtin-model"]
+default = []
+potion-multilingual-128M = ["ragite-models/potion-multilingual-128M"]
 
 [dependencies]
 libsqlite3-sys = { version = "0.38.2", features = ["loadable_extension"] }
+ragite = { path = "../ragite", default-features = false, features = ["loadable-extension"] }
 ragite-chunking = { path = "../ragite-chunking" }
-ragite-core = { path = "../ragite-core", default-features = false }
+ragite-embedding = { path = "../ragite-embedding" }
+ragite-models = { path = "../ragite-models", default-features = false }
 
 [build-dependencies]
 cc = "1"

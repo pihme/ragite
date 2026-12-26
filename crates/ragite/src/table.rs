@@ -46,14 +46,22 @@ impl Connection {
 /// A Table whose ordinary storage tables live in the host's database.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Table {
+    /// The schema the storage tables live in. `None` is the connection's
+    /// `main` schema; the SQLite extension sets `temp` or an attached schema.
+    schema: Option<String>,
     name: String,
     descriptor: ModelDescriptor,
 }
 
 impl Table {
-    /// The Document table name.
+    /// The Document table name, without a schema prefix.
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    /// The schema the storage tables live in, or `None` for `main`.
+    pub fn schema(&self) -> Option<&str> {
+        self.schema.as_deref()
     }
 
     /// The Table's immutable model descriptor (REQ-130).
@@ -84,6 +92,14 @@ impl Table {
         format!("{}_fts", self.name)
     }
 
+    /// A quoted storage name, schema-qualified when the Table has a schema.
+    pub(crate) fn storage(&self, bare: &str) -> String {
+        match self.schema.as_deref() {
+            Some(schema) => format!("{}.{}", quote_ident(schema), quote_ident(bare)),
+            None => quote_ident(bare),
+        }
+    }
+
     pub(crate) fn storage_names(&self) -> [String; 5] {
         [
             self.documents_table(),
@@ -103,6 +119,20 @@ pub fn create_table(
     name: &str,
     descriptor: &ModelDescriptor,
 ) -> Result<Table, Error> {
+    create_table_in(conn, None, name, descriptor)
+}
+
+/// Create a Table in a specific SQLite schema.
+///
+/// `schema` is `None` for the connection's `main` schema. The SQLite extension
+/// passes `temp` or an attached schema here; a host that attaches databases may
+/// do the same.
+pub fn create_table_in(
+    conn: &Connection,
+    schema: Option<&str>,
+    name: &str,
+    descriptor: &ModelDescriptor,
+) -> Result<Table, Error> {
     if name.is_empty() {
         return Err(Error::Sql("table name is empty".to_string()));
     }
@@ -116,11 +146,12 @@ pub fn create_table(
         ));
     }
     let table = Table {
+        schema: schema.map(str::to_string),
         name: name.to_string(),
         descriptor: descriptor.clone(),
     };
     for occupied in table.storage_names() {
-        if sql::table_exists(conn.db(), &occupied)? {
+        if sql::table_exists_in(conn.db(), table.schema.as_deref(), &occupied)? {
             return Err(Error::Sql(format!("table {occupied} already exists")));
         }
     }
@@ -149,11 +180,11 @@ struct Created {
 fn create_storage(conn: &Connection, table: &Table, created: &mut Created) -> Result<(), Error> {
     let descriptor = table.descriptor();
     crate::vec::ensure(conn.db())?;
-    let documents = quote_ident(&table.documents_table());
-    let chunk_rows = quote_ident(&table.chunk_rows_table());
-    let meta = quote_ident(&table.meta_table());
-    let vec_table = quote_ident(&table.vec_table());
-    let fts = quote_ident(&table.fts_table());
+    let documents = table.storage(&table.documents_table());
+    let chunk_rows = table.storage(&table.chunk_rows_table());
+    let meta = table.storage(&table.meta_table());
+    let vec_table = table.storage(&table.vec_table());
+    let fts = table.storage(&table.fts_table());
 
     sql::exec(
         conn.db(),
@@ -209,9 +240,10 @@ fn create_storage(conn: &Connection, table: &Table, created: &mut Created) -> Re
         conn.db(),
         &format!(
             "CREATE TRIGGER {trigger} BEFORE INSERT ON {meta}
-             WHEN (SELECT count(*) FROM {meta}) >= 1
+             WHEN (SELECT count(*) FROM {meta_bare}) >= 1
              BEGIN SELECT RAISE(ABORT, 'table metadata is immutable'); END",
-            trigger = quote_ident(&format!("{}_meta_immutable_insert", table.name())),
+            trigger = table.storage(&format!("{}_meta_immutable_insert", table.name())),
+            meta_bare = quote_ident(&table.meta_table()),
         ),
     )?;
     created.insert_trigger = true;
@@ -220,7 +252,7 @@ fn create_storage(conn: &Connection, table: &Table, created: &mut Created) -> Re
         &format!(
             "CREATE TRIGGER {trigger} BEFORE UPDATE ON {meta}
              BEGIN SELECT RAISE(ABORT, 'table metadata is immutable'); END",
-            trigger = quote_ident(&format!("{}_meta_immutable_update", table.name())),
+            trigger = table.storage(&format!("{}_meta_immutable_update", table.name())),
         ),
     )?;
     created.update_trigger = true;
@@ -229,7 +261,7 @@ fn create_storage(conn: &Connection, table: &Table, created: &mut Created) -> Re
         &format!(
             "CREATE TRIGGER {trigger} BEFORE DELETE ON {meta}
              BEGIN SELECT RAISE(ABORT, 'table metadata is immutable'); END",
-            trigger = quote_ident(&format!("{}_meta_immutable_delete", table.name())),
+            trigger = table.storage(&format!("{}_meta_immutable_delete", table.name())),
         ),
     )?;
     created.delete_trigger = true;
@@ -258,13 +290,13 @@ fn drop_created(conn: &Connection, table: &Table, created: &Created) {
     if created.fts {
         let _ = sql::exec(
             conn.db(),
-            &format!("DROP TABLE IF EXISTS {}", quote_ident(&table.fts_table())),
+            &format!("DROP TABLE IF EXISTS {}", table.storage(&table.fts_table())),
         );
     }
     if created.vec {
         let _ = sql::exec(
             conn.db(),
-            &format!("DROP TABLE IF EXISTS {}", quote_ident(&table.vec_table())),
+            &format!("DROP TABLE IF EXISTS {}", table.storage(&table.vec_table())),
         );
     }
     if created.delete_trigger {
@@ -272,7 +304,7 @@ fn drop_created(conn: &Connection, table: &Table, created: &Created) {
             conn.db(),
             &format!(
                 "DROP TRIGGER IF EXISTS {}",
-                quote_ident(&format!("{}_meta_immutable_delete", table.name()))
+                table.storage(&format!("{}_meta_immutable_delete", table.name()))
             ),
         );
     }
@@ -281,7 +313,7 @@ fn drop_created(conn: &Connection, table: &Table, created: &Created) {
             conn.db(),
             &format!(
                 "DROP TRIGGER IF EXISTS {}",
-                quote_ident(&format!("{}_meta_immutable_update", table.name()))
+                table.storage(&format!("{}_meta_immutable_update", table.name()))
             ),
         );
     }
@@ -290,14 +322,17 @@ fn drop_created(conn: &Connection, table: &Table, created: &Created) {
             conn.db(),
             &format!(
                 "DROP TRIGGER IF EXISTS {}",
-                quote_ident(&format!("{}_meta_immutable_insert", table.name()))
+                table.storage(&format!("{}_meta_immutable_insert", table.name()))
             ),
         );
     }
     if created.meta {
         let _ = sql::exec(
             conn.db(),
-            &format!("DROP TABLE IF EXISTS {}", quote_ident(&table.meta_table())),
+            &format!(
+                "DROP TABLE IF EXISTS {}",
+                table.storage(&table.meta_table())
+            ),
         );
     }
     if created.chunk_rows {
@@ -305,7 +340,7 @@ fn drop_created(conn: &Connection, table: &Table, created: &Created) {
             conn.db(),
             &format!(
                 "DROP TABLE IF EXISTS {}",
-                quote_ident(&table.chunk_rows_table())
+                table.storage(&table.chunk_rows_table())
             ),
         );
     }
@@ -314,7 +349,7 @@ fn drop_created(conn: &Connection, table: &Table, created: &Created) {
             conn.db(),
             &format!(
                 "DROP TABLE IF EXISTS {}",
-                quote_ident(&table.documents_table())
+                table.storage(&table.documents_table())
             ),
         );
     }
@@ -322,8 +357,18 @@ fn drop_created(conn: &Connection, table: &Table, created: &Created) {
 
 /// Read an existing Table's descriptor from `<name>_meta`.
 pub fn open_table(conn: &Connection, name: &str) -> Result<Table, Error> {
-    let meta = quote_ident(&format!("{name}_meta"));
-    if !sql::table_exists(conn.db(), &format!("{name}_meta"))? {
+    open_table_in(conn, None, name)
+}
+
+/// Read an existing Table's descriptor from `<schema>.<name>_meta`.
+pub fn open_table_in(conn: &Connection, schema: Option<&str>, name: &str) -> Result<Table, Error> {
+    let table = Table {
+        schema: schema.map(str::to_string),
+        name: name.to_string(),
+        descriptor: ModelDescriptor::new("", 0, 0.0),
+    };
+    let meta = table.storage(&format!("{name}_meta"));
+    if !sql::table_exists_in(conn.db(), schema, &format!("{name}_meta"))? {
         return Err(Error::TableMissing(name.to_string()));
     }
     let stmt = Stmt::prepare(
@@ -341,6 +386,7 @@ pub fn open_table(conn: &Connection, name: &str) -> Result<Table, Error> {
         .column_double(2)
         .ok_or_else(|| Error::Sql("cosine cutoff is NULL".to_string()))?;
     Ok(Table {
+        schema: schema.map(str::to_string),
         name: name.to_string(),
         descriptor: ModelDescriptor::new(id, dimension, cutoff),
     })
@@ -348,7 +394,13 @@ pub fn open_table(conn: &Connection, name: &str) -> Result<Table, Error> {
 
 /// Drop a Table's storage tables and metadata.
 pub fn drop_table(conn: &Connection, name: &str) -> Result<(), Error> {
+    drop_table_in(conn, None, name)
+}
+
+/// Drop a Table's storage tables and metadata in a specific schema.
+pub fn drop_table_in(conn: &Connection, schema: Option<&str>, name: &str) -> Result<(), Error> {
     let table = Table {
+        schema: schema.map(str::to_string),
         name: name.to_string(),
         descriptor: ModelDescriptor::new("", 0, 0.0),
     };
@@ -361,7 +413,7 @@ pub fn drop_table(conn: &Connection, name: &str) -> Result<(), Error> {
     ] {
         sql::exec(
             conn.db(),
-            &format!("DROP TABLE IF EXISTS {}", quote_ident(&storage)),
+            &format!("DROP TABLE IF EXISTS {}", table.storage(&storage)),
         )?;
     }
     Ok(())

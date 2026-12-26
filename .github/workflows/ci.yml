@@ -295,7 +295,7 @@ jobs:
 
   # release-plz only sees commits that touch a crate directory. A change to the
   # workspace Cargo.toml or the built-in Model must refresh the matching
-  # release-inputs.txt file (ragite-sqlite or ragite-core) so the commit reaches
+  # release-inputs.txt file (ragite-sqlite or ragite-models) so the commit reaches
   # the changelog and the release notes.
   release-inputs:
     runs-on: ubuntu-24.04
@@ -308,8 +308,8 @@ jobs:
       - name: Check the release-inputs.txt files
         run: |
           make release-inputs
-          if ! git diff --exit-code -- crates/ragite-sqlite/release-inputs.txt crates/ragite-core/release-inputs.txt crates/ragite-models/release-inputs.txt \
-             || [ -n "$(git status --porcelain -- crates/ragite-core/release-inputs.txt crates/ragite-models/release-inputs.txt)" ]; then
+          if ! git diff --exit-code -- crates/ragite-sqlite/release-inputs.txt crates/ragite-models/release-inputs.txt \
+             || [ -n "$(git status --porcelain -- crates/ragite-models/release-inputs.txt)" ]; then
             echo "::error::A release-inputs.txt file is stale or not committed. Run 'make release-inputs' and commit both files, so release-plz lists this change."
             exit 1
           fi
@@ -337,7 +337,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
-          # release-plz may compile ragite-core; build.rs rejects LFS pointer files.
+          # build.rs rejects LFS pointer files, so checkout without LFS here.
           lfs: false
           persist-credentials: false
 

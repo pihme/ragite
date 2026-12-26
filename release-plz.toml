@@ -1,4 +1,4 @@
-# Git-only releases. Both crates set publish = false, and the extension
+# Git-only releases. The crates set publish = false, and the extension
 # bundles vendored weights, so nothing is published to crates.io.
 # A push to main opens a release pull request. Merging that pull request
 # creates the tags and the GitHub Release.
@@ -11,13 +11,6 @@ semver_check = false
 # breaking changes major (see Versions and releases in AGENTS.md).
 features_always_increment_minor = true
 repo_url = "https://github.com/pihme/ragite"
-
-[[package]]
-name = "ragite-core"
-version_group = "ragite"
-# Tag only, so the next release can see this crate's last version.
-git_release_enable = false
-git_tag_name = "ragite-core/v{{ version }}"
 
 [[package]]
 name = "ragite-chunking"
@@ -40,7 +33,6 @@ name = "ragite-sqlite"
 version_group = "ragite"
 git_tag_name = "ragite/v{{ version }}"
 git_release_name = "RAGite {{ version }}"
-changelog_include = ["ragite-core"]
 
 # Same groups as the release-plz default, plus a Performance group so perf:
 # commits no longer land under Other. Commits marked breaking (`!` or a

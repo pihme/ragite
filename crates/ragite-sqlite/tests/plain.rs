@@ -49,12 +49,12 @@ fn tc_4_extension_uses_libsqlite3_sys() {
 fn tc_10_tc_64_tc_65_notices_and_dependency_licenses() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let notices = std::fs::read_to_string(root.join("THIRD_PARTY_NOTICES.md")).unwrap();
-    assert!(notices.contains("potion-retrieval-32M"));
+    assert!(notices.contains("potion-multilingual-128M"));
     assert!(notices.contains("license: mit"));
-    assert!(notices.contains("6fc8051fab2a1e0ee76689cf08c853792ac285e7"));
+    assert!(notices.contains("73908c3438cf03b6a01bcb9611d62b23d0726f08"));
     assert!(notices.contains("model2vec-rs"));
     assert!(root.join("THIRD_PARTY_NOTICES.md").is_file());
-    assert!(!root.join("models/potion-retrieval-32M/LICENSE").exists());
+    assert!(!root.join("models/potion-multilingual-128M/LICENSE").exists());
     let readme = std::fs::read_to_string(root.join("README.md")).unwrap();
     assert!(readme.contains("THIRD_PARTY_NOTICES.md"));
     for extra in [".github/release.json", "package.json", "Dockerfile"] {
@@ -88,7 +88,7 @@ fn tc_10_tc_64_tc_65_notices_and_dependency_licenses() {
     let meta: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     for package in meta["packages"].as_array().unwrap() {
         let name = package["name"].as_str().unwrap();
-        if name == "ragite-core" || name == "ragite-sqlite" {
+        if name == "ragite-sqlite" {
             continue;
         }
         match package["license"].as_str() {

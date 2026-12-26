@@ -270,15 +270,15 @@ Known licenses (from the design research, to be verified against real metadata w
 
 ### 8.1 Version 1 constants
 
-**Outdated in part:** The fixed model and vector distance below are defaults for the built-in `potion-retrieval-32M` model. REQ-130 and REQ-132 apply to tables with a model descriptor.
+**Outdated in part:** The fixed model and vector distance below were defaults for the built-in `potion-retrieval-32M` model, which is removed. REQ-130 and REQ-132 apply to tables with a model descriptor; the chunk length, overlap and fusion depth remain fixed for every caller.
 
 The maintainer chose the version 1 constants. They are fixed for every caller of this build.
 
-- **Model.** potion-retrieval-32M, a static Model2Vec model trained for retrieval, English, MIT, dimension 512. Human-readable name `potion-retrieval-32M`. Technical identifier `potion-retrieval-32M@6fc8051fab2a1e0ee76689cf08c853792ac285e7` (the Hugging Face commit of the weights). Query prefix and passage prefix are empty. The bundled files are `config.json`, `tokenizer.json`, and `model.safetensors` from that revision. The ONNX file is not bundled.
+- ~~**Model.** potion-retrieval-32M, a static Model2Vec model trained for retrieval, English, MIT, dimension 512. Human-readable name `potion-retrieval-32M`. Technical identifier `potion-retrieval-32M@6fc8051fab2a1e0ee76689cf08c853792ac285e7` (the Hugging Face commit of the weights). Query prefix and passage prefix are empty. The bundled files are `config.json`, `tokenizer.json`, and `model.safetensors` from that revision. The ONNX file is not bundled.~~ **Removed.**
 - **Chunk length.** 512 Unicode scalars. A piece holds at most this many and is shorter when it ends on a word boundary.
 - **Overlap.** 64 Unicode scalars. The copied run is at least this long when a word boundary lies this far before the cut, and longer when that boundary is earlier. The run is exactly this long when the cut falls inside a word. The run is empty when the piece is shorter than this and the next piece starts at this piece's end.
 - **Fusion depth.** 50 Chunks from each ranking.
-- **Vector distance.** 0.8879346251487732 cosine distance for potion-retrieval-32M. A vector neighbor farther than this is left out of the ranking. The caller does not pass it.
+- ~~**Vector distance.** 0.8879346251487732 cosine distance for potion-retrieval-32M. A vector neighbor farther than this is left out of the ranking. The caller does not pass it.~~ **Removed: the cutoff is the table's model-descriptor cosine cutoff (REQ-132).**
 
 The table is the set that was considered. It is not a menu. Parameters, dimension, and license come from the Hugging Face model cards:
 
@@ -296,7 +296,7 @@ The table is the set that was considered. It is not a menu. Parameters, dimensio
 | paraphrase-multilingual-MiniLM-L12-v2 (bonus) | 118 M | 384 | Apache-2.0 | Transformer, multilingual |
 | gte-multilingual-base (bonus) | 305 M | 768 | Apache-2.0 | Transformer, multilingual, largest candidate |
 
-potion-retrieval-32M is the built-in Model. In the Model2Vec benchmark (bench/RESULTS.md) it had the best quality of the static candidates (mean nDCG@10 0.376 hybrid on SciFact, NFCorpus, FiQA, against 0.331 for potion-base-8M), it is English and MIT, and it runs as static vectors on CPU. The cost is size: the weights are ~129 MB, so the extension is ~131 MB instead of ~36 MB, and vectors take 2 KB per Chunk instead of 1 KB.
+potion-retrieval-32M was the version 1 built-in Model and is removed. In the Model2Vec benchmark (bench/RESULTS.md) it had the best quality of the static candidates (mean nDCG@10 0.376 hybrid on SciFact, NFCorpus, FiQA, against 0.331 for potion-base-8M), it is English and MIT, and it runs as static vectors on CPU. The cost is size: the weights are ~129 MB, so the extension is ~131 MB instead of ~36 MB, and vectors take 2 KB per Chunk instead of 1 KB.
 
 ## 9. References
 

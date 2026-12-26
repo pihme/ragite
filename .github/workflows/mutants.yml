@@ -1,6 +1,6 @@
 name: Mutation
 
-# Manual cargo-mutants run for ragite-core. Not on push or pull request.
+# Manual cargo-mutants run for ragite-chunking. Not on push or pull request.
 on:
   workflow_dispatch:
 
@@ -29,8 +29,8 @@ jobs:
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
       - run: bash .github/scripts/load-nix-env.sh ./nix/mutants
 
-      - name: Mutation test ragite-core
-        run: cargo mutants -p ragite-core --no-shuffle
+      - name: Mutation test ragite-chunking
+        run: cargo mutants -p ragite-chunking --no-shuffle
 
       - name: Upload mutant outcomes
         if: always()

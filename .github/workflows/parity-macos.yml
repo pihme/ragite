@@ -1,0 +1,67 @@
+name: Parity (macOS)
+
+# Manual only: the macOS parity check (TC-246) that used to gate every PR now
+# runs on demand, because GitHub's macOS-latest runners are evicted mid-job
+# often enough to make the automatic run unreliable. Windows parity still runs
+# automatically in ci.yml. Trigger this before a release, or when the built-in
+# Model or the extension build changes.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  parity-macos:
+    name: parity (macos-latest)
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up built-in models
+        uses: ./.github/actions/setup-models
+
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      # sqlite3 is pinned to an official sqlite.org arm64 build instead of
+      # Homebrew (Apple's sqlite3 cannot load extensions).
+      - name: Install pinned SQLite
+        shell: bash
+        env:
+          SQLITE_URL: https://sqlite.org/2026/sqlite-tools-osx-arm64-3540100.zip
+          SQLITE_SHA256: f5ba6f9c08bcb3b7220dea07238cd3de88b936cf5b956d7fe458bf2ff0782db6
+        run: |
+          set -euo pipefail
+          if [ "$(uname -m)" != arm64 ]; then
+            echo "::error::pinned sqlite3 is arm64, runner is $(uname -m)"; exit 1
+          fi
+          dir="$RUNNER_TEMP/sqlite"
+          mkdir -p "$dir"
+          curl -fsSL --retry 5 --retry-all-errors -o "$dir/sqlite.zip" "$SQLITE_URL"
+          echo "$SQLITE_SHA256  $dir/sqlite.zip" | shasum -a 256 -c -
+          unzip -q -o "$dir/sqlite.zip" -d "$dir"
+          chmod +x "$dir"/sqlite3*
+          echo "$dir" >> "$GITHUB_PATH"
+
+      - name: Check required tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "bash $BASH_VERSION"
+          for t in git cargo rustc sqlite3; do
+            command -v "$t" >/dev/null || { echo "::error::required tool '$t' not on PATH"; exit 1; }
+          done
+          git --version; cargo --version
+          v=$(sqlite3 -version); echo "sqlite3 $v"
+          case "$v" in 3.54.1*) ;; *) echo "::error::expected pinned sqlite3 3.54.1, got: $v"; exit 1;; esac
+
+      - name: Build the extension and run the parity test
+        shell: bash
+        run: |
+          command -v sqlite3
+          sqlite3 -version
+          cargo build --locked -p ragite-sqlite --features potion-multilingual-128M
+          cargo test --locked -p ragite-sqlite --features potion-multilingual-128M --test parity

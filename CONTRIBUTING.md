@@ -42,7 +42,7 @@ cargo test --workspace
 
 If the extension is not built or a crate is not downloaded, the failing test says which of the two commands is missing. CI runs exactly these three commands on a fresh checkout (job `fresh-checkout`, TC-270).
 
-`make test` runs on Linux. CI also builds the default extension on macOS and Windows and runs the parity test (TC-246) there. The macOS job uses Homebrew SQLite, because the system `sqlite3` cannot load an extension.
+`make test` runs on Linux. CI also builds the default extension on Windows and runs the parity test (TC-246) there. The macOS parity check is a manual workflow (`.github/workflows/parity-macos.yml`) and uses a pinned sqlite.org build, because the system `sqlite3` cannot load an extension.
 
 Python 3, Node.js, and Go must be on `PATH`. The Python test uses the standard-library `sqlite3` module. The Node.js test uses `node:sqlite`. The Go test uses cgo and links the host `libsqlite3` (`libsqlite3.so.0` on Linux). Those tests load the extension built in the tree. They do not use the network and do not install a RAGite package.
 

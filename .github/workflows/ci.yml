@@ -74,18 +74,16 @@ jobs:
           cargo build --locked -p ragite-sqlite --features potion-multilingual-128M
           cargo test --locked --workspace --features potion-multilingual-128M
 
-  # sqlite3 comes from a pinned sqlite.org build on both runners (see below).
-  parity-platform:
-    name: parity (${{ matrix.os }})
+  # sqlite3 comes from a pinned sqlite.org build (see below).
+  # The macOS parity run is a separate manual workflow (parity-macos.yml): the
+  # macOS-latest runners get evicted mid-job too often to gate every PR.
+  parity-windows:
+    name: parity (windows-latest)
     if: ${{ !(startsWith(github.head_ref || github.ref_name, 'release-plz-') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) }}
-    runs-on: ${{ matrix.os }}
+    runs-on: windows-latest
     timeout-minutes: 45
     permissions:
       contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, windows-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -96,19 +94,16 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
-      # sqlite3 is pinned to an official sqlite.org build on both runners instead of
-      # whatever Homebrew/Chocolatey serve that day (Apple's sqlite3 cannot load
-      # extensions; the Chocolatey feed fails intermittently and choco still exits 0).
+      # sqlite3 is pinned to an official sqlite.org build instead of whatever
+      # Chocolatey serves that day (the Chocolatey feed fails intermittently and
+      # choco still exits 0).
       - name: Install pinned SQLite
         shell: bash
         env:
-          SQLITE_URL: ${{ runner.os == 'Windows' && 'https://sqlite.org/2026/sqlite-tools-win-x64-3540100.zip' || 'https://sqlite.org/2026/sqlite-tools-osx-arm64-3540100.zip' }}
-          SQLITE_SHA256: ${{ runner.os == 'Windows' && 'fb20997ade5583a5fbf1e36db7bc3c82c9416b3f314f16961e1572aa4e49487d' || 'f5ba6f9c08bcb3b7220dea07238cd3de88b936cf5b956d7fe458bf2ff0782db6' }}
+          SQLITE_URL: https://sqlite.org/2026/sqlite-tools-win-x64-3540100.zip
+          SQLITE_SHA256: fb20997ade5583a5fbf1e36db7bc3c82c9416b3f314f16961e1572aa4e49487d
         run: |
           set -euo pipefail
-          if [ "$RUNNER_OS" = macOS ] && [ "$(uname -m)" != arm64 ]; then
-            echo "::error::pinned sqlite3 is arm64, runner is $(uname -m)"; exit 1
-          fi
           dir="$RUNNER_TEMP/sqlite"
           mkdir -p "$dir"
           curl -fsSL --retry 5 --retry-all-errors -o "$dir/sqlite.zip" "$SQLITE_URL"
@@ -120,8 +115,7 @@ jobs:
           else
             7z x -y -o"$dir" "$dir/sqlite.zip" >/dev/null
           fi
-          chmod +x "$dir"/sqlite3* || true
-          if [ "$RUNNER_OS" = Windows ]; then cygpath -w "$dir" >> "$GITHUB_PATH"; else echo "$dir" >> "$GITHUB_PATH"; fi
+          cygpath -w "$dir" >> "$GITHUB_PATH"
 
       - name: Check required tools
         shell: bash
@@ -353,7 +347,7 @@ jobs:
 
   # Tag and publish the GitHub Release only when that pull request merges.
   release-plz-release:
-    needs: [test, release-profile, fresh-checkout, parity-platform, release-inputs]
+    needs: [test, release-profile, fresh-checkout, parity-windows, release-inputs]
     # Paused for the 2.0.0 release candidate, which the owner cuts by hand. Revert this change to resume.
     if: false && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository_owner == 'pihme'
     runs-on: ubuntu-24.04

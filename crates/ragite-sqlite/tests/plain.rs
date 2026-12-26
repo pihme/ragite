@@ -54,7 +54,6 @@ fn tc_10_tc_64_tc_65_notices_and_dependency_licenses() {
     assert!(notices.contains("73908c3438cf03b6a01bcb9611d62b23d0726f08"));
     assert!(notices.contains("model2vec-rs"));
     assert!(root.join("THIRD_PARTY_NOTICES.md").is_file());
-    assert!(!root.join("models/potion-multilingual-128M/LICENSE").exists());
     let readme = std::fs::read_to_string(root.join("README.md")).unwrap();
     assert!(readme.contains("THIRD_PARTY_NOTICES.md"));
     for extra in [".github/release.json", "package.json", "Dockerfile"] {

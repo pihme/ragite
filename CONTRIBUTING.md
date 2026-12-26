@@ -23,10 +23,10 @@ The tracker is public. Never paste tokens, keys, credentials or real service res
 Requirements:
 
 - **Rust** 1.88 or newer (stable, via [rustup](https://rustup.rs/)); `rust-version` in `Cargo.toml` is the minimum.
-- **Git LFS.** The model weights and tokenizers under `models/` are LFS files. Run `git lfs install` before cloning, or `git lfs pull` afterwards. A build with LFS pointer files instead of the real files stops with a message saying so.
 - **A C compiler** (gcc or clang; MSVC on Windows). SQLite, sqlite-vec, and the tokenizer dependencies are compiled from C/C++ sources, so a C++ compiler is needed too (`build-essential` on Debian/Ubuntu, Xcode command line tools on macOS).
 - **The `sqlite3` shell**, which the integration tests drive (`sqlite3` package on Debian/Ubuntu; Homebrew `sqlite` on macOS).
-- A few GB of free RAM and disk: the debug build embeds the 129 MB Model.
+- **`curl`**, needed only when building with a model feature. The built-in model weights are not in the repository: `build.rs` downloads them from Hugging Face at a pinned revision and verifies their SHA-256 before linking (see `crates/ragite-models/build.rs`). The default build without a model feature is offline.
+- A few GB of free RAM and disk: the debug build embeds the built-in model (potion-multilingual-128M, ~512 MB weights).
 
 ```bash
 make test

@@ -357,19 +357,15 @@ DROP TABLE docs_new;
 
 ### Using a different model
 
-Version 1 does **not** load a model at run time, from a path, a URL, or the Hugging Face hub. A different model is chosen **at build time**:
+RAGite does **not** load a model at run time, from a path, a URL, or the Hugging Face hub. A different model is chosen **at build time** by selecting a Cargo feature:
 
-- The built-in model can be replaced by a Model2Vec model directory (`config.json`, `tokenizer.json`, `model.safetensors`) when building: build with `--no-default-features` and set `RAGITE_MODEL_PATH` to that directory, `RAGITE_MODEL_NAME` and `RAGITE_MODEL_REVISION` to the name and revision that make up its technical id, and `RAGITE_QUERY_PREFIX` / `RAGITE_PASSAGE_PREFIX` to the prefixes from the model card (may be empty). The dimension comes from the weights.
+- The only built-in model today is `potion-multilingual-128M`. The release build selects it with `--features potion-multilingual-128M`; a build with no model feature has no built-in model (REQ-143):
 
   ```bash
-  RAGITE_MODEL_PATH=/path/to/potion-base-32M \
-  RAGITE_MODEL_NAME=potion-base-32M \
-  RAGITE_MODEL_REVISION=1e5a03f8eeb2c98b928fbbd846f22f816360919f \
-  RAGITE_QUERY_PREFIX= RAGITE_PASSAGE_PREFIX= \
-  cargo build -p ragite-sqlite --release --no-default-features
+  cargo build -p ragite-sqlite --release --features potion-multilingual-128M
   ```
 
-  The resulting extension reports `potion-base-32M@1e5a03f8…` as its one model and default. `bench/build_model.sh` does this for a Hugging Face repo.
-- Transformer models (for example bge-small or e5) are planned through candle but are **not supported yet**.
+  The resulting extension reports `potion-multilingual-128M@73908c3438cf…` as its one model and default. The weights are fetched from Hugging Face at a pinned revision and SHA-256-verified at build time (`crates/ragite-models/build.rs`). `bench/build_model.sh` runs exactly this command.
+- To use a different model, add a Cargo feature for it in `crates/ragite-models` (a code change, not a build flag) — see [Tinkering with RAGite](tinkering.md). A build may include one or more built-in models; each is reported through `ragite_list_models()`.
 
 Such a build is a separate extension file. Tables created with it store its technical id and can only be searched with it.

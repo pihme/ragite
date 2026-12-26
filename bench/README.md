@@ -1,12 +1,12 @@
 # Model benchmark
 
-Prepared, not yet run. Chooses the default Model among the 11 candidates in SPEC.md section 8.1 (REQ-92). The run starts after the Docling heading fix from PR #11, so the own question set is chunked the way production is.
+The built-in Model is `potion-multilingual-128M`. The REQ-130 migration removed the "link an arbitrary model at build time" path, so the benchmark now measures only the built-in model; `build_model.sh` builds it with `--features potion-multilingual-128M` and the weights are fetched and SHA-256-verified by `crates/ragite-models/build.rs`. The candidate table in SPEC.md section 8.1 records the set that was considered (REQ-92).
 
 ## 1. Preround (no compute)
 
 `bench/preround/fetch_mteb.py` reads published scores from the data behind the MTEB leaderboard and writes [`preround/mteb_scores.md`](preround/mteb_scores.md) with source commit and date. Leaderboard scores are full-precision PyTorch runs, so they only pre-select; the finalists are measured again through RAGite.
 
-Proposed finalists (maintainer decides): bge-small-en-v1.5, e5-small-v2, nomic-embed-text-v1.5, multilingual-e5-small, plus potion-base-8M as the speed baseline. Decision after the Model2Vec run: potion-retrieval-32M is the built-in default.
+Proposed finalists (maintainer decides): bge-small-en-v1.5, e5-small-v2, nomic-embed-text-v1.5, multilingual-e5-small, plus potion-base-8M as the speed baseline. The built-in Model is now potion-multilingual-128M (see SPEC.md); the earlier potion-retrieval-32M default was removed.
 
 ## 2. Parity per finalist
 
@@ -28,13 +28,12 @@ Workflow **Model benchmark** (`.github/workflows/bench.yml`, `workflow_dispatch`
 
 ### Start a quality run (GitHub Actions)
 
-Inputs of **Model benchmark**: `model` (a `name` from `candidates.toml`), `datasets` (space-separated MTEB ids, default SciFact, NFCorpus, FiQA), `max_docs` (corpus subsample for a dry run; empty = full).
+Inputs of **Model benchmark**: `datasets` (space-separated MTEB ids, default SciFact, NFCorpus, FiQA), `max_docs` (corpus subsample for a dry run; empty = full). The model is always the built-in `potion-multilingual-128M`.
 
 ```sh
-gh workflow run bench.yml -f model=potion-base-8M
-gh workflow run bench.yml -f model=potion-base-32M -f datasets="mteb/scifact" -f max_docs=500   # dry run
+gh workflow run bench.yml -f datasets="mteb/scifact" -f max_docs=500   # dry run
 gh run watch "$(gh run list -w bench.yml -L 1 --json databaseId -q '.[0].databaseId')"
-gh run download <run-id> -n bench-<model> -D bench/results
+gh run download <run-id> -n bench-potion-multilingual-128M -D bench/results
 ```
 
 One Model per run; start the next when the previous one is done to keep CI minutes low. The parity step runs first and fails the run before any quality numbers are produced.
@@ -43,9 +42,9 @@ One Model per run; start the next when the previous one is done to keep CI minut
 
 ```sh
 pip install --require-hashes --only-binary :all: -r bench/requirements.txt
-ext=$(bench/build_model.sh minishlab/potion-base-8M potion-base-8M)
-python3 bench/parity/check_parity.py --extension "$ext" --hf minishlab/potion-base-8M --kind model2vec
-bench/measure_costs.sh "$ext" bench/results/costs/potion-base-8M.json
+ext=$(bench/build_model.sh)
+python3 bench/parity/check_parity.py --extension "$ext" --hf minishlab/potion-multilingual-128M --kind model2vec
+bench/measure_costs.sh "$ext" bench/results/costs/potion-multilingual-128M.json
 ```
 
 The harness dependencies are locked. `requirements.in` lists the direct dependencies; `requirements.txt` is generated from it and pins every package, transitive ones included, with sha256 hashes. Install from the lock as above, never from `requirements.in`, so every run measures with the same versions. The lock is resolved for the workflow's environment: CPython 3.12 (the `nix/bench` shell) on Linux x86_64. On another platform, install from `requirements.in` instead; those numbers are not comparable with the published run.
@@ -81,4 +80,4 @@ Under the phrase rule, the full-text leg helped only for queries that quote docu
 
 ## Known gap
 
-RAGite loads only Model2Vec models today (`model2vec-rs`). The transformer finalists need the candle loader (REQ-22) before steps 2-4 can run for them; `build_model.sh` and the workflow will fail for them until then.
+Only the built-in `potion-multilingual-128M` model can be benchmarked today. Measuring another candidate (Model2Vec or transformer) means adding a Cargo feature for it in `crates/ragite-models` and wiring it through `build.rs` first; there is no longer a "link an arbitrary model at build time" path (REQ-130).

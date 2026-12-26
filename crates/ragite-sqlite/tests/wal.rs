@@ -369,7 +369,10 @@ fn tc_306_wal_several_writers_and_readers_run_together() {
             .stderr(Stdio::piped())
             .spawn()
             .expect("sqlite3");
-        let mut script = format!("{}.timeout 10000\n", load_line());
+        // A generous busy timeout: on a loaded CI runner the other writer's
+        // embedding and writes can take seconds, and the writers must serialize
+        // (wait) rather than give up and fail the whole test.
+        let mut script = format!("{}.timeout 60000\n", load_line());
         for item in 0..PER_WRITER {
             script.push_str(&format!(
                 "INSERT INTO docs(text, source) VALUES ('walwriter {writer} item {item}', 'w{writer}-{item}');\n\

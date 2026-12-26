@@ -40,7 +40,7 @@ jobs:
           fi
           dir="$RUNNER_TEMP/sqlite"
           mkdir -p "$dir"
-          curl -fsSL --retry 5 --retry-all-errors -o "$dir/sqlite.zip" "$SQLITE_URL"
+          curl -fsSL --retry 5 --retry-all-errors --proto =https --proto-redir =https -o "$dir/sqlite.zip" "$SQLITE_URL"
           echo "$SQLITE_SHA256  $dir/sqlite.zip" | shasum -a 256 -c -
           unzip -q -o "$dir/sqlite.zip" -d "$dir"
           chmod +x "$dir"/sqlite3*

@@ -27,6 +27,20 @@ const SQLITE_BUSY: c_int = 5;
 const SQLITE_OPEN_READWRITE: c_int = 0x0000_0002;
 const SQLITE_OPEN_CREATE: c_int = 0x0000_0004;
 
+/// Each WAL test spawns several `sqlite3` processes that load the ~500 MB
+/// model. Running them concurrently (default test threads) stacks those
+/// processes and can exhaust memory or starve a writer's busy timeout. This
+/// guard serializes them within the binary; keep heavy extension tests behind
+/// it rather than relying on a busy timeout.
+static HEAVY_SERIAL: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
+
+fn heavy_guard() -> std::sync::MutexGuard<'static, ()> {
+    HEAVY_SERIAL
+        .get_or_init(|| std::sync::Mutex::new(()))
+        .lock()
+        .expect("heavy-test lock poisoned")
+}
+
 #[link(name = "sqlite3")]
 unsafe extern "C" {
     fn sqlite3_open_v2(
@@ -248,6 +262,7 @@ fn setup(database: &Path) {
 
 #[test]
 fn tc_306_wal_held_write_hides_the_pending_document_and_reports_contention() {
+    let _guard = heavy_guard();
     let dir = Dir::new("held-write");
     let database = dir.file("docs.db");
     let held = dir.file("held");
@@ -354,6 +369,7 @@ fn tc_306_wal_several_writers_and_readers_run_together() {
     const WRITERS: usize = 2;
     const PER_WRITER: usize = 3;
 
+    let _guard = heavy_guard();
     let dir = Dir::new("writers-and-readers");
     let database = dir.file("docs.db");
     setup(&database);
@@ -454,6 +470,7 @@ fn tc_306_wal_several_writers_and_readers_run_together() {
 
 #[test]
 fn tc_306_extension_reports_write_contention_as_sqlite_busy() {
+    let _guard = heavy_guard();
     let dir = Dir::new("busy-code");
     let database = dir.file("docs.db");
     let first = Host::open(&database);

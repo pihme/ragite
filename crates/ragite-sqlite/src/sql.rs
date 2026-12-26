@@ -29,10 +29,6 @@ pub fn quote_ident(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
 }
 
-pub fn qualified(schema: &str, name: &str) -> String {
-    format!("{}.{}", quote_ident(schema), quote_ident(name))
-}
-
 pub fn errmsg(db: *mut sqlite3) -> String {
     unsafe {
         let ptr = sqlite3_errmsg(db);

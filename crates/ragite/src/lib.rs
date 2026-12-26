@@ -73,8 +73,8 @@ pub use crate::store::{
     sha256_hex,
 };
 pub use crate::table::{
-    Connection, Table, create_table, create_table_in, drop_table, drop_table_in, open_table,
-    open_table_in,
+    Connection, Storage, Table, create_table, create_table_in, drop_table, drop_table_in,
+    open_table, open_table_in,
 };
 pub use ragite_chunking::unicode61;
 pub use ragite_chunking::{

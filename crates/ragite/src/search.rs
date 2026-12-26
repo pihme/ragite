@@ -376,7 +376,7 @@ fn vector_ids(
     depth: usize,
     candidate: Option<&CandidateFilter<'_>>,
 ) -> Result<Vec<i64>, Error> {
-    let vec_table = table.storage(&table.vec_table());
+    let vec_table = table.qualified(&table.vec_table());
     let (prefix, restriction) = candidate_parts(candidate, table);
     let stmt = Stmt::prepare(
         conn.db(),
@@ -417,7 +417,7 @@ fn fts_ids(
     if tokens.is_empty() {
         return Ok(Vec::new());
     }
-    let fts = table.storage(&table.fts_table());
+    let fts = table.qualified(&table.fts_table());
     // MATCH and bm25() name the FTS table without a schema prefix.
     let fts_bare = quote_ident(&table.fts_table());
     let (prefix, restriction) = candidate_parts(candidate, table);
@@ -448,14 +448,14 @@ fn candidate_parts(candidate: Option<&CandidateFilter<'_>>, table: &Table) -> (S
     let body = match candidate.sql {
         CandidateSql::Query(sql) => strip_sql_terminator(sql).to_string(),
         CandidateSql::Predicate(sql) => {
-            let documents = table.storage(&table.documents_table());
+            let documents = table.qualified(&table.documents_table());
             format!(
                 "SELECT doc_id FROM {documents} WHERE ({})",
                 strip_sql_terminator(sql)
             )
         }
     };
-    let chunk_rows = table.storage(&table.chunk_rows_table());
+    let chunk_rows = table.qualified(&table.chunk_rows_table());
     let restriction = format!(
         " AND rowid IN (SELECT c.chunk_id FROM {chunk_rows} c \
          JOIN candidates cand ON cand.doc_id = c.doc_id)"
@@ -522,7 +522,7 @@ fn attach_doc_ids(
         return Ok(Vec::new());
     }
     let ids: Vec<i64> = fused.iter().map(|(id, _)| *id).collect();
-    let chunk_rows = table.storage(&table.chunk_rows_table());
+    let chunk_rows = table.qualified(&table.chunk_rows_table());
     let stmt = Stmt::prepare(
         conn.db(),
         &format!(
@@ -556,8 +556,8 @@ fn load_hits(
         return Ok(Vec::new());
     }
     let ids: Vec<i64> = chunks.iter().map(|chunk| chunk.chunk_id).collect();
-    let chunk_rows = table.storage(&table.chunk_rows_table());
-    let documents = table.storage(&table.documents_table());
+    let chunk_rows = table.qualified(&table.chunk_rows_table());
+    let documents = table.qualified(&table.documents_table());
     let stmt = Stmt::prepare(
         conn.db(),
         &format!(

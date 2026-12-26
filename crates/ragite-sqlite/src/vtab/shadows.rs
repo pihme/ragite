@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 
 use libsqlite3_sys::sqlite3;
-use ragite::{Connection, ModelDescriptor, Storage};
+use ragite::{Connection, ModelDescriptor, Storage, id_list};
 
 use super::{ALLOW_CREATE, ALLOW_DROP, Row};
 use crate::sql::{self, Stmt};
@@ -20,15 +20,12 @@ const CHUNK_PROJECTION: &str =
 /// One `SELECT` list for a Document row.
 const DOC_PROJECTION: &str = "doc_id, text, source, format, hash";
 
-/// Qualified names. `fts_match` is the quoted bare FTS name used by `MATCH` and
-/// `bm25`. The names themselves come from [`Storage`], the single source of
-/// truth for the shadow-table naming scheme (REQ-139).
+/// Qualified names for the rows the vtab scans. The names themselves come from
+/// [`Storage`], the single source of truth for the shadow-table naming scheme
+/// (REQ-139). The vec and FTS names live in the shared ranking in `ragite`.
 pub(super) struct Tables {
     pub(super) documents: String,
     pub(super) chunk_rows: String,
-    pub(super) vec_table: String,
-    pub(super) fts: String,
-    pub(super) fts_match: String,
     pub(super) meta: String,
     /// Bare companion name, `<table>_chunks`.
     pub(super) companion: String,
@@ -39,9 +36,6 @@ pub(super) fn tables(schema: &str, table: &str) -> Tables {
     Tables {
         documents: storage.qualified(&storage.documents()),
         chunk_rows: storage.qualified(&storage.chunk_rows()),
-        vec_table: storage.qualified(&storage.vec()),
-        fts: storage.qualified(&storage.fts()),
-        fts_match: storage.fts_match(),
         meta: storage.qualified(&storage.meta()),
         companion: storage.chunks(),
     }
@@ -208,31 +202,6 @@ pub(super) fn documents_for_ids(
     rows_in_order(&stmt, doc_ids, read_doc, doc_id_of)
 }
 
-pub(super) fn chunk_doc_ids(
-    db: *mut sqlite3,
-    schema: &str,
-    doc_name: &str,
-    chunk_ids: &[i64],
-) -> Result<HashMap<i64, i64>, String> {
-    if chunk_ids.is_empty() {
-        return Ok(HashMap::new());
-    }
-    let names = tables(schema, doc_name);
-    let stmt = Stmt::prepare(
-        db,
-        &format!(
-            "SELECT chunk_id, doc_id FROM {rows} WHERE chunk_id IN ({list})",
-            rows = names.chunk_rows,
-            list = id_list(chunk_ids),
-        ),
-    )?;
-    let mut map = HashMap::new();
-    while stmt.step()? {
-        map.insert(stmt.column_i64(0), stmt.column_i64(1));
-    }
-    Ok(map)
-}
-
 fn chunk_sql(names: &Tables, tail: &str) -> String {
     format!(
         "SELECT {CHUNK_PROJECTION} FROM {chunks} c JOIN {docs} d ON d.doc_id = c.doc_id {tail}",
@@ -246,13 +215,6 @@ fn doc_sql(names: &Tables, tail: &str) -> String {
         "SELECT {DOC_PROJECTION} FROM {documents} {tail}",
         documents = names.documents,
     )
-}
-
-fn id_list(ids: &[i64]) -> String {
-    ids.iter()
-        .map(|id| id.to_string())
-        .collect::<Vec<_>>()
-        .join(",")
 }
 
 fn read_chunk(stmt: &Stmt) -> Row {

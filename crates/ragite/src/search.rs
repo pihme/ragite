@@ -6,13 +6,18 @@
 //! fusion. Chunk hits are ordered by score, then `doc_id`, then `chunk_id`;
 //! grouped document hits carry one hit per Document, the best Chunk score and
 //! up to three best passages (REQ-119, REQ-144).
+//!
+//! [`vector_ids`] and [`fts_ids`] are the shared ranking queries. The library's
+//! [`CandidateFilter`] and the SQLite extension's pushed equalities are two
+//! adapters that each narrow the candidate Chunks to a [`Restriction`] before
+//! the depth cut (REQ-141).
 
 use std::collections::{HashMap, HashSet};
 
 use ragite_embedding::{Embedder, Role};
 
 use crate::error::Error;
-use crate::sql::{Stmt, quote_ident};
+use crate::sql::Stmt;
 use crate::table::{Connection, Table};
 
 /// Chunks taken from each ranking before fusion (SPEC section 8.1).
@@ -21,9 +26,12 @@ pub const FUSION_DEPTH: usize = 50;
 const RRF_K: f64 = 60.0;
 const MAX_PASSAGES: usize = 3;
 
-const PARAM_EMBEDDING: &str = ":__ragite_candidate_embedding_216";
-const PARAM_DEPTH: &str = ":__ragite_candidate_depth_216";
-const PARAM_FTS: &str = ":__ragite_candidate_fts_216";
+/// Reserved parameter names for the ranking queries. The restriction SQL uses
+/// positional `?` placeholders, so the engine's own parameters are named to
+/// keep the two binding schemes apart. The `ragite_` prefix is reserved.
+const PARAM_EMBEDDING: &str = ":ragite_embedding";
+const PARAM_DEPTH: &str = ":ragite_depth";
+const PARAM_FTS: &str = ":ragite_fts";
 
 /// A bound SQL parameter for a caller-supplied candidate filter (REQ-141).
 #[derive(Debug, Clone, PartialEq)]
@@ -82,6 +90,21 @@ impl<'a> CandidateFilter<'a> {
             params,
         }
     }
+}
+
+/// The candidate Chunk set a ranking is restricted to before the depth cut
+/// (REQ-141).
+///
+/// `sql` is a SQL query returning `chunk_id` values (the `rowid` of the vec and
+/// FTS tables) with positional `?` placeholders bound in order by `params`.
+/// [`CandidateFilter`] (the library) and the extension's pushed equalities are
+/// two adapters that each build one of these.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Restriction<'a> {
+    /// A SQL query returning `chunk_id` values, with positional `?` placeholders.
+    pub sql: String,
+    /// Values for the positional placeholders, in SQLite parameter order.
+    pub params: &'a [SqlParam<'a>],
 }
 
 /// A caller-supplied query embedding and the model it belongs to (REQ-137).
@@ -358,10 +381,16 @@ fn search_all_chunks(
     }
 
     crate::vec::ensure(conn.db())?;
-    let candidate = request.candidate_filter;
-    let vector = vector_ids(conn, table, &embedding.vector, FUSION_DEPTH, candidate)?;
+    let restriction = candidate_restriction(request.candidate_filter, table);
+    let vector = vector_ids(
+        conn,
+        table,
+        &embedding.vector,
+        FUSION_DEPTH,
+        restriction.as_ref(),
+    )?;
     let full_text = match request.query_text {
-        Some(text) => fts_ids(conn, table, text, FUSION_DEPTH, candidate)?,
+        Some(text) => fts_ids(conn, table, text, FUSION_DEPTH, restriction.as_ref())?,
         None => Vec::new(),
     };
     let mut fused = attach_doc_ids(conn, table, reciprocal_rank_fusion(&vector, &full_text))?;
@@ -369,24 +398,34 @@ fn search_all_chunks(
     load_hits(conn, table, &fused)
 }
 
-fn vector_ids(
+/// The candidate Chunk ids for the vector ranking: nearest by cosine within the
+/// Table's cutoff, restricted to the candidate set, capped at `depth`
+/// (REQ-132).
+pub fn vector_ids(
     conn: &Connection,
     table: &Table,
     vector: &[f32],
     depth: usize,
-    candidate: Option<&CandidateFilter<'_>>,
+    restriction: Option<&Restriction<'_>>,
 ) -> Result<Vec<i64>, Error> {
     let vec_table = table.qualified(&table.vec_table());
-    let (prefix, restriction) = candidate_parts(candidate, table);
-    let stmt = Stmt::prepare(
-        conn.db(),
-        &format!(
-            "{prefix}SELECT rowid, distance FROM {vec_table} \
-             WHERE embedding MATCH {PARAM_EMBEDDING} AND k = {PARAM_DEPTH}{restriction} \
+    let sql = match restriction {
+        Some(r) => format!(
+            "WITH candidates(chunk_id) AS ({restriction}) \
+             SELECT rowid, distance FROM {vec_table} \
+             WHERE embedding MATCH {PARAM_EMBEDDING} AND k = {PARAM_DEPTH} \
+               AND rowid IN (SELECT chunk_id FROM candidates) \
+             ORDER BY distance",
+            restriction = r.sql,
+        ),
+        None => format!(
+            "SELECT rowid, distance FROM {vec_table} \
+             WHERE embedding MATCH {PARAM_EMBEDDING} AND k = {PARAM_DEPTH} \
              ORDER BY distance"
         ),
-    )?;
-    bind_candidate_params(&stmt, candidate)?;
+    };
+    let stmt = Stmt::prepare(conn.db(), &sql)?;
+    bind_restriction(&stmt, restriction)?;
     let embedding_index = stmt.bind_parameter_index(PARAM_EMBEDDING)?;
     stmt.bind_blob(embedding_index, &crate::vec::embedding_blob(vector))?;
     let depth_index = stmt.bind_parameter_index(PARAM_DEPTH)?;
@@ -406,12 +445,14 @@ fn vector_ids(
     Ok(ids)
 }
 
-fn fts_ids(
+/// The candidate Chunk ids for the full-text ranking: BM25 over every token of
+/// `text`, restricted to the candidate set, capped at `depth` (REQ-75).
+pub fn fts_ids(
     conn: &Connection,
     table: &Table,
     text: &str,
     depth: usize,
-    candidate: Option<&CandidateFilter<'_>>,
+    restriction: Option<&Restriction<'_>>,
 ) -> Result<Vec<i64>, Error> {
     let tokens = ragite_chunking::unicode61::tokens(text);
     if tokens.is_empty() {
@@ -419,16 +460,22 @@ fn fts_ids(
     }
     let fts = table.qualified(&table.fts_table());
     // MATCH and bm25() name the FTS table without a schema prefix.
-    let fts_bare = quote_ident(&table.fts_table());
-    let (prefix, restriction) = candidate_parts(candidate, table);
-    let stmt = Stmt::prepare(
-        conn.db(),
-        &format!(
-            "{prefix}SELECT rowid FROM {fts} WHERE {fts_bare} MATCH {PARAM_FTS}{restriction} \
+    let fts_bare = table.storage().fts_match();
+    let sql = match restriction {
+        Some(r) => format!(
+            "WITH candidates(chunk_id) AS ({restriction}) \
+             SELECT rowid FROM {fts} WHERE {fts_bare} MATCH {PARAM_FTS} \
+               AND rowid IN (SELECT chunk_id FROM candidates) \
+             ORDER BY bm25({fts_bare}) LIMIT {PARAM_DEPTH}",
+            restriction = r.sql,
+        ),
+        None => format!(
+            "SELECT rowid FROM {fts} WHERE {fts_bare} MATCH {PARAM_FTS} \
              ORDER BY bm25({fts_bare}) LIMIT {PARAM_DEPTH}"
         ),
-    )?;
-    bind_candidate_params(&stmt, candidate)?;
+    };
+    let stmt = Stmt::prepare(conn.db(), &sql)?;
+    bind_restriction(&stmt, restriction)?;
     let fts_index = stmt.bind_parameter_index(PARAM_FTS)?;
     stmt.bind_text(fts_index, &fts_and(&tokens))?;
     let depth_index = stmt.bind_parameter_index(PARAM_DEPTH)?;
@@ -440,27 +487,59 @@ fn fts_ids(
     Ok(ids)
 }
 
-/// The CTE prefix and the chunk-id restriction for a candidate filter.
-fn candidate_parts(candidate: Option<&CandidateFilter<'_>>, table: &Table) -> (String, String) {
-    let Some(candidate) = candidate else {
-        return (String::new(), String::new());
-    };
-    let body = match candidate.sql {
-        CandidateSql::Query(sql) => strip_sql_terminator(sql).to_string(),
+/// The Document id of each Chunk id, for the given Chunk ids.
+pub fn chunk_doc_ids(
+    conn: &Connection,
+    table: &Table,
+    ids: &[i64],
+) -> Result<HashMap<i64, i64>, Error> {
+    let mut map = HashMap::new();
+    if ids.is_empty() {
+        return Ok(map);
+    }
+    let chunk_rows = table.qualified(&table.chunk_rows_table());
+    let stmt = Stmt::prepare(
+        conn.db(),
+        &format!(
+            "SELECT chunk_id, doc_id FROM {chunk_rows} WHERE chunk_id IN ({})",
+            id_list(ids)
+        ),
+    )?;
+    while stmt.step()? {
+        map.insert(stmt.column_i64(0), stmt.column_i64(1));
+    }
+    Ok(map)
+}
+
+/// The chunk-id restriction a [`CandidateFilter`] names, or `None` for a full
+/// search over every Chunk.
+fn candidate_restriction<'a>(
+    candidate: Option<&'a CandidateFilter<'a>>,
+    table: &Table,
+) -> Option<Restriction<'a>> {
+    let candidate = candidate?;
+    let sql = match candidate.sql {
+        CandidateSql::Query(sql) => {
+            let chunk_rows = table.qualified(&table.chunk_rows_table());
+            format!(
+                "SELECT chunk_id FROM {chunk_rows} WHERE doc_id IN ({})",
+                strip_sql_terminator(sql)
+            )
+        }
         CandidateSql::Predicate(sql) => {
+            let chunk_rows = table.qualified(&table.chunk_rows_table());
             let documents = table.qualified(&table.documents_table());
             format!(
-                "SELECT doc_id FROM {documents} WHERE ({})",
+                "SELECT chunk_id FROM {chunk_rows} WHERE doc_id IN \
+                 (SELECT doc_id FROM {documents} WHERE ({}))",
                 strip_sql_terminator(sql)
             )
         }
     };
-    let chunk_rows = table.qualified(&table.chunk_rows_table());
-    let restriction = format!(
-        " AND rowid IN (SELECT c.chunk_id FROM {chunk_rows} c \
-         JOIN candidates cand ON cand.doc_id = c.doc_id)"
-    );
-    (format!("WITH candidates(doc_id) AS ({body}) "), restriction)
+    Some(Restriction {
+        sql,
+        params: candidate.params,
+    })
 }
 
 fn strip_sql_terminator(sql: &str) -> &str {
@@ -471,16 +550,13 @@ fn strip_sql_terminator(sql: &str) -> &str {
     trimmed
 }
 
-/// Bind the caller's candidate parameters at indices 1, 2, ... before the
-/// statement's own named parameters, which are looked up by name.
-fn bind_candidate_params(
-    stmt: &Stmt,
-    candidate: Option<&CandidateFilter<'_>>,
-) -> Result<(), Error> {
-    let Some(candidate) = candidate else {
+/// Bind a restriction's parameters at positions 1, 2, ... before the ranking's
+/// own named parameters, which are looked up by name.
+fn bind_restriction(stmt: &Stmt, restriction: Option<&Restriction<'_>>) -> Result<(), Error> {
+    let Some(restriction) = restriction else {
         return Ok(());
     };
-    for (offset, param) in candidate.params.iter().enumerate() {
+    for (offset, param) in restriction.params.iter().enumerate() {
         let index = i32::try_from(offset + 1)
             .map_err(|_| Error::Sql("too many candidate parameters".to_string()))?;
         match param {
@@ -495,7 +571,7 @@ fn bind_candidate_params(
 }
 
 /// AND of the query's tokens, each quoted so FTS5 sees no syntax (REQ-75).
-fn fts_and(tokens: &[String]) -> String {
+pub fn fts_and(tokens: &[String]) -> String {
     let mut query = String::new();
     for (index, token) in tokens.iter().enumerate() {
         if index > 0 {
@@ -518,22 +594,8 @@ fn attach_doc_ids(
     table: &Table,
     fused: Vec<(i64, f64)>,
 ) -> Result<Vec<FusedChunk>, Error> {
-    if fused.is_empty() {
-        return Ok(Vec::new());
-    }
     let ids: Vec<i64> = fused.iter().map(|(id, _)| *id).collect();
-    let chunk_rows = table.qualified(&table.chunk_rows_table());
-    let stmt = Stmt::prepare(
-        conn.db(),
-        &format!(
-            "SELECT chunk_id, doc_id FROM {chunk_rows} WHERE chunk_id IN ({})",
-            id_list(&ids)
-        ),
-    )?;
-    let mut doc_of = HashMap::new();
-    while stmt.step()? {
-        doc_of.insert(stmt.column_i64(0), stmt.column_i64(1));
-    }
+    let doc_of = chunk_doc_ids(conn, table, &ids)?;
     let mut out = Vec::with_capacity(fused.len());
     for (chunk_id, score) in fused {
         if let Some(doc_id) = doc_of.get(&chunk_id) {
@@ -596,6 +658,7 @@ fn load_hits(
     Ok(out)
 }
 
-fn id_list(ids: &[i64]) -> String {
+/// A comma-separated list of ids for an `IN (...)` clause.
+pub fn id_list(ids: &[i64]) -> String {
     ids.iter().map(i64::to_string).collect::<Vec<_>>().join(",")
 }

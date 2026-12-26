@@ -1,24 +1,25 @@
 //! MATCH on a Document table or its companion.
 //! The virtual-table callbacks pass the query, the usable equalities, and the
-//! surface. This module encodes that plan into `idxStr` and decodes it.
+//! surface. This module encodes that plan into `idxStr`, decodes it, and runs
+//! the shared ranking in `ragite` against a [`Restriction`] built from the
+//! pushed equalities.
 
-use std::collections::HashMap;
 use std::ffi::{CStr, c_char, c_int};
 
 use libsqlite3_sys::{
-    SQLITE_DONE, SQLITE_NULL, SQLITE_OK, sqlite3, sqlite3_value, sqlite3_value_dup,
-    sqlite3_value_free, sqlite3_value_type,
+    SQLITE_BLOB, SQLITE_DONE, SQLITE_FLOAT, SQLITE_INTEGER, SQLITE_NULL, SQLITE_OK, SQLITE_TEXT,
+    sqlite3, sqlite3_value, sqlite3_value_blob, sqlite3_value_bytes, sqlite3_value_double,
+    sqlite3_value_int64, sqlite3_value_text, sqlite3_value_type,
 };
 use ragite::{
-    FUSION_DEPTH, FusedChunk, Role, best_document_scores, order_fused_chunks,
-    reciprocal_rank_fusion,
+    FUSION_DEPTH, FusedChunk, Restriction, Role, SqlParam, best_document_scores, chunk_doc_ids,
+    fts_ids, order_fused_chunks, reciprocal_rank_fusion, vector_ids,
 };
 
 use super::{
     COL_C_DOC, COL_C_SOURCE, COL_CHUNK, COL_DOC_ID, COL_END, COL_FORMAT, COL_HASH, COL_META,
     COL_PATH, COL_SOURCE, COL_START, COL_TEXT, Row,
 };
-use crate::sql::Stmt;
 
 unsafe extern "C" {
     fn ragite_vtab_in_first(value: *mut sqlite3_value, out: *mut *mut sqlite3_value) -> c_int;
@@ -56,22 +57,65 @@ struct Table<'a> {
     surface: Surface,
 }
 
-struct HeldValue {
-    value: *mut sqlite3_value,
-    owned: bool,
+/// A value from a pushed equality, materialized from its `sqlite3_value` so it
+/// can be bound as a [`SqlParam`]. The original type is preserved so a text
+/// `'2'` stays text and an integer `2` stays integer (REQ-96).
+enum OwnedValue {
+    Null,
+    Integer(i64),
+    Real(f64),
+    Text(String),
+    Blob(Vec<u8>),
 }
 
-impl Drop for HeldValue {
-    fn drop(&mut self) {
-        if self.owned && !self.value.is_null() {
-            unsafe { sqlite3_value_free(self.value) };
+impl OwnedValue {
+    fn from_value(value: *mut sqlite3_value) -> OwnedValue {
+        match unsafe { sqlite3_value_type(value) } {
+            SQLITE_NULL => OwnedValue::Null,
+            SQLITE_INTEGER => OwnedValue::Integer(unsafe { sqlite3_value_int64(value) }),
+            SQLITE_FLOAT => OwnedValue::Real(unsafe { sqlite3_value_double(value) }),
+            SQLITE_TEXT => OwnedValue::Text(text(value)),
+            SQLITE_BLOB => OwnedValue::Blob(blob(value)),
+            _ => OwnedValue::Null,
         }
+    }
+
+    fn as_sql_param(&self) -> SqlParam<'_> {
+        match self {
+            OwnedValue::Null => SqlParam::Null,
+            OwnedValue::Integer(value) => SqlParam::Integer(*value),
+            OwnedValue::Real(value) => SqlParam::Real(*value),
+            OwnedValue::Text(value) => SqlParam::Text(value),
+            OwnedValue::Blob(value) => SqlParam::Blob(value),
+        }
+    }
+}
+
+fn text(value: *mut sqlite3_value) -> String {
+    unsafe {
+        let ptr = sqlite3_value_text(value);
+        let n = sqlite3_value_bytes(value) as usize;
+        if ptr.is_null() {
+            return String::new();
+        }
+        String::from_utf8_lossy(std::slice::from_raw_parts(ptr.cast::<u8>(), n)).into_owned()
+    }
+}
+
+fn blob(value: *mut sqlite3_value) -> Vec<u8> {
+    unsafe {
+        let ptr = sqlite3_value_blob(value);
+        let n = sqlite3_value_bytes(value) as usize;
+        if ptr.is_null() {
+            return Vec::new();
+        }
+        std::slice::from_raw_parts(ptr.cast::<u8>(), n).to_vec()
     }
 }
 
 struct PushedTerm {
     column: c_int,
-    values: Vec<HeldValue>,
+    values: Vec<OwnedValue>,
 }
 
 /// Columns whose `=` or `IN` can select Chunks before the depth is counted.
@@ -168,13 +212,18 @@ fn search_rows(table: &Table<'_>, query: &str, eqs: &[PushedTerm]) -> Result<Vec
     let query_vector = model
         .embed(query, Role::Query)
         .map_err(|err| err.message().to_string())?;
-    let blob = embedding_blob(&query_vector);
-    let depth = FUSION_DEPTH as i64;
-    let vector = vector_ids(table, &blob, descriptor.cosine_cutoff(), depth, eqs)?;
-    let full_text = fts_ids(table, query, depth, eqs)?;
+    let depth = FUSION_DEPTH;
+    let conn = super::connection(table.db);
+    let shared = super::open_shared(table.db, table.schema, table.doc_name)?;
+    let mut sql_params: Vec<SqlParam<'_>> = Vec::new();
+    let restriction = build_restriction(&shared, table.surface, eqs, &mut sql_params)?;
+    let vector = vector_ids(&conn, &shared, &query_vector, depth, restriction.as_ref())
+        .map_err(|err| err.to_string())?;
+    let full_text = fts_ids(&conn, &shared, query, depth, restriction.as_ref())
+        .map_err(|err| err.to_string())?;
     let fused = reciprocal_rank_fusion(&vector, &full_text);
     let chunk_ids: Vec<i64> = fused.iter().map(|(id, _)| *id).collect();
-    let doc_of = super::shadows::chunk_doc_ids(table.db, table.schema, table.doc_name, &chunk_ids)?;
+    let doc_of = chunk_doc_ids(&conn, &shared, &chunk_ids).map_err(|err| err.to_string())?;
     let mut chunks = Vec::new();
     for (chunk_id, score) in fused {
         let Some(doc_id) = doc_of.get(&chunk_id).copied() else {
@@ -229,10 +278,7 @@ fn pushed_eqs(
         } else if unsafe { sqlite3_value_type(value) } == SQLITE_NULL {
             return Ok(None);
         } else {
-            vec![HeldValue {
-                value,
-                owned: false,
-            }]
+            vec![OwnedValue::from_value(value)]
         };
         if values.is_empty() {
             return Ok(None);
@@ -242,20 +288,13 @@ fn pushed_eqs(
     Ok(Some(eqs))
 }
 
-fn in_values(handle: *mut sqlite3_value) -> Result<Vec<HeldValue>, String> {
+fn in_values(handle: *mut sqlite3_value) -> Result<Vec<OwnedValue>, String> {
     let mut values = Vec::new();
     let mut item = std::ptr::null_mut();
     let mut rc = unsafe { ragite_vtab_in_first(handle, &mut item) };
     while rc == SQLITE_OK && !item.is_null() {
         if unsafe { sqlite3_value_type(item) } != SQLITE_NULL {
-            let dup = unsafe { sqlite3_value_dup(item) };
-            if dup.is_null() {
-                return Err("out of memory".to_string());
-            }
-            values.push(HeldValue {
-                value: dup,
-                owned: true,
-            });
+            values.push(OwnedValue::from_value(item));
         }
         rc = unsafe { ragite_vtab_in_next(handle, &mut item) };
     }
@@ -265,81 +304,48 @@ fn in_values(handle: *mut sqlite3_value) -> Result<Vec<HeldValue>, String> {
     Ok(values)
 }
 
-/// Little-endian f32 values, the blob layout sqlite-vec reads.
-fn embedding_blob(values: &[f32]) -> Vec<u8> {
-    let mut bytes = Vec::with_capacity(values.len() * 4);
-    for value in values {
-        bytes.extend_from_slice(&value.to_le_bytes());
+/// The chunk-id [`Restriction`] the pushed equalities name, or `None` when the
+/// search is not narrowed. The values are materialized into `sql_params`, whose
+/// storage must outlive the returned restriction.
+fn build_restriction<'a>(
+    table: &'a ragite::Table,
+    surface: Surface,
+    eqs: &'a [PushedTerm],
+    sql_params: &'a mut Vec<SqlParam<'a>>,
+) -> Result<Option<Restriction<'a>>, String> {
+    if eqs.is_empty() {
+        return Ok(None);
     }
-    bytes
-}
-
-fn vector_ids(
-    table: &Table<'_>,
-    blob: &[u8],
-    cutoff: f64,
-    depth: i64,
-    eqs: &[PushedTerm],
-) -> Result<Vec<i64>, String> {
-    let vec_name = super::shadows::tables(table.schema, table.doc_name).vec_table;
-    let restrict = chunk_id_restriction(table, eqs)?;
-    let stmt = Stmt::prepare(
-        table.db,
-        &format!(
-            "SELECT rowid, distance FROM {vec_name} WHERE embedding MATCH ?1 AND k = ?2{restrict} ORDER BY distance"
-        ),
-    )?;
-    stmt.bind_blob(1, blob)?;
-    stmt.bind_i64(2, depth)?;
-    bind_eqs(&stmt, eqs)?;
-    let mut ids = Vec::new();
-    while stmt.step()? {
-        // NULL (undefined cosine, such as a zero vector) and NaN are not <= the cutoff.
-        let Some(distance) = stmt.column_double(1) else {
-            continue;
-        };
-        if distance.is_nan() || distance > cutoff {
-            continue;
-        }
-        ids.push(stmt.column_i64(0));
-    }
-    Ok(ids)
-}
-
-fn fts_ids(
-    table: &Table<'_>,
-    query: &str,
-    depth: i64,
-    eqs: &[PushedTerm],
-) -> Result<Vec<i64>, String> {
-    let Some(match_query) = fts_and_query(query) else {
-        return Ok(Vec::new());
-    };
-    let names = super::shadows::tables(table.schema, table.doc_name);
-    let from = names.fts;
-    let name = names.fts_match;
-    let restrict = chunk_id_restriction(table, eqs)?;
-    let stmt = Stmt::prepare(
-        table.db,
-        &format!(
-            "SELECT rowid FROM {from} WHERE {name} MATCH ?1{restrict} ORDER BY bm25({name}) LIMIT ?2"
-        ),
-    )?;
-    stmt.bind_text(1, &match_query)?;
-    stmt.bind_i64(2, depth)?;
-    bind_eqs(&stmt, eqs)?;
-    read_ids(&stmt)
-}
-
-fn bind_eqs(stmt: &Stmt, eqs: &[PushedTerm]) -> Result<(), String> {
-    let mut param = 3;
+    let storage = table.storage();
+    let chunk_rows = storage.qualified(&storage.chunk_rows());
+    let documents = storage.qualified(&storage.documents());
+    let mut terms = Vec::with_capacity(eqs.len());
+    let mut next_param = 1usize;
     for eq in eqs {
+        let expr = column_expr(surface, eq.column)?;
+        let start = next_param;
         for value in &eq.values {
-            stmt.bind_value(param, value.value)?;
-            param += 1;
+            sql_params.push(value.as_sql_param());
+            next_param += 1;
+        }
+        if eq.values.len() == 1 {
+            terms.push(format!("{expr} = ?{start}"));
+        } else {
+            let list = (start..next_param)
+                .map(|p| format!("?{p}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            terms.push(format!("{expr} IN ({list})"));
         }
     }
-    Ok(())
+    let sql = format!(
+        "SELECT c.chunk_id FROM {chunk_rows} c JOIN {documents} d ON d.doc_id = c.doc_id WHERE {}",
+        terms.join(" AND ")
+    );
+    Ok(Some(Restriction {
+        sql,
+        params: sql_params,
+    }))
 }
 
 fn column_expr(surface: Surface, column: c_int) -> Result<&'static str, String> {
@@ -361,88 +367,10 @@ fn column_expr(surface: Surface, column: c_int) -> Result<&'static str, String> 
     })
 }
 
-/// Chunk ids that satisfy the pushed equalities. Empty when the search is not narrowed.
-fn chunk_id_restriction(table: &Table<'_>, eqs: &[PushedTerm]) -> Result<String, String> {
-    if eqs.is_empty() {
-        return Ok(String::new());
-    }
-    let mut param = 3usize;
-    let mut terms = Vec::with_capacity(eqs.len());
-    for eq in eqs {
-        let expr = column_expr(table.surface, eq.column)?;
-        let params: Vec<usize> = (0..eq.values.len())
-            .map(|_| {
-                let current = param;
-                param += 1;
-                current
-            })
-            .collect();
-        if params.len() == 1 {
-            terms.push(format!("{expr} = ?{}", params[0]));
-        } else {
-            let list = params
-                .iter()
-                .map(|p| format!("?{p}"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            terms.push(format!("{expr} IN ({list})"));
-        }
-    }
-    let names = super::shadows::tables(table.schema, table.doc_name);
-    let chunks = names.chunk_rows;
-    let docs = names.documents;
-    Ok(format!(
-        " AND rowid IN (SELECT c.chunk_id FROM {chunks} c JOIN {docs} d ON d.doc_id = c.doc_id WHERE {})",
-        terms.join(" AND ")
-    ))
-}
-
-/// AND of the query's `unicode61` tokens, or `None` when there are none.
-/// No tokens must not be sent to FTS5. There is nothing to match, and the
-/// statement must not fail (REQ-75).
-fn fts_and_query(query: &str) -> Option<String> {
-    let tokens = ragite_chunking::unicode61::tokens(query);
-    if tokens.is_empty() {
-        return None;
-    }
-    Some(fts_and(&tokens))
-}
-
-fn fts_and(tokens: &[String]) -> String {
-    let mut query = String::new();
-    for (index, token) in tokens.iter().enumerate() {
-        if index > 0 {
-            query.push_str(" AND ");
-        }
-        quote_fts_token(&mut query, token);
-    }
-    query
-}
-
-/// A quoted token is never FTS5 syntax. Internal quotes are doubled.
-fn quote_fts_token(out: &mut String, token: &str) {
-    out.push('"');
-    for ch in token.chars() {
-        if ch == '"' {
-            out.push('"');
-        }
-        out.push(ch);
-    }
-    out.push('"');
-}
-
-fn read_ids(stmt: &Stmt) -> Result<Vec<i64>, String> {
-    let mut ids = Vec::new();
-    while stmt.step()? {
-        ids.push(stmt.column_i64(0));
-    }
-    Ok(ids)
-}
-
 fn load_scored_chunks(table: &Table<'_>, chunks: &[FusedChunk]) -> Result<Vec<Row>, String> {
     let ids: Vec<i64> = chunks.iter().map(|chunk| chunk.chunk_id).collect();
     let rows = super::shadows::chunks_for_ids(table.db, table.schema, table.doc_name, &ids)?;
-    let mut by_id = HashMap::new();
+    let mut by_id = std::collections::HashMap::new();
     for row in rows {
         if let Row::Chunk { chunk_id, .. } = &row {
             by_id.insert(*chunk_id, row);
@@ -464,7 +392,7 @@ fn load_scored_chunks(table: &Table<'_>, chunks: &[FusedChunk]) -> Result<Vec<Ro
 fn load_scored_docs(table: &Table<'_>, docs: &[(i64, f64)]) -> Result<Vec<Row>, String> {
     let ids: Vec<i64> = docs.iter().map(|(id, _)| *id).collect();
     let rows = super::shadows::documents_for_ids(table.db, table.schema, table.doc_name, &ids)?;
-    let mut by_id = HashMap::new();
+    let mut by_id = std::collections::HashMap::new();
     for row in rows {
         if let Row::Doc { doc_id, .. } = &row {
             by_id.insert(*doc_id, row);

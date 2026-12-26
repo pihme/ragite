@@ -65,8 +65,9 @@ pub use crate::context::Context;
 pub use crate::error::Error;
 pub use crate::search::{
     CandidateFilter, CandidateSql, ChunkHit, DocumentHit, FUSION_DEPTH, FusedChunk, QueryEmbedding,
-    SearchRequest, SqlParam, best_document_scores, order_fused_chunks, reciprocal_rank_fusion,
-    search_chunks, search_chunks_with_embedder, search_documents,
+    Restriction, SearchRequest, SqlParam, best_document_scores, chunk_doc_ids, fts_ids, id_list,
+    order_fused_chunks, reciprocal_rank_fusion, search_chunks, search_chunks_with_embedder,
+    search_documents, vector_ids,
 };
 pub use crate::store::{
     ChunkInput, Document, delete_document, heading_path_json, insert_document, replace_document,
@@ -83,3 +84,4 @@ pub use ragite_chunking::{
     read_docling,
 };
 pub use ragite_embedding::{EmbedError, Embedder, ModelDescriptor, Role};
+pub use crate::vec::embedding_blob;

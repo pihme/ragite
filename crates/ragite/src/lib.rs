@@ -53,7 +53,7 @@ mod context;
 mod error;
 mod ffi;
 mod search;
-mod sql;
+pub mod sql;
 mod store;
 mod table;
 mod vec;
@@ -85,3 +85,10 @@ pub use ragite_chunking::{
 };
 pub use ragite_embedding::{EmbedError, Embedder, ModelDescriptor, Role};
 pub use crate::vec::embedding_blob;
+
+/// The opaque SQLite connection handle the shared SQL helpers take.
+///
+/// The host owns the real connection; this type exists so the SQLite extension
+/// (which links the same `libsqlite3-sys`) can call the shared statement
+/// helpers. Host code passes a `Connection` instead of touching this handle.
+pub use crate::ffi::sqlite3;

@@ -596,7 +596,7 @@ checksum = "69cdb34c158ceb288df11e18b4bd39de994f6657d83847bdffdbd7f346754b0f"
 
 [[package]]
 name = "ragite"
-version = "0.0.0"
+version = "2.0.0-rc.1"
 dependencies = [
  "cc",
  "libsqlite3-sys",
@@ -608,18 +608,18 @@ dependencies = [
 
 [[package]]
 name = "ragite-chunking"
-version = "0.0.0"
+version = "2.0.0-rc.1"
 dependencies = [
  "serde_json",
 ]
 
 [[package]]
 name = "ragite-embedding"
-version = "0.0.0"
+version = "2.0.0-rc.1"
 
 [[package]]
 name = "ragite-models"
-version = "0.0.0"
+version = "2.0.0-rc.1"
 dependencies = [
  "model2vec-rs",
  "ragite-embedding",
@@ -628,7 +628,7 @@ dependencies = [
 
 [[package]]
 name = "ragite-sqlite"
-version = "1.1.10"
+version = "2.0.0-rc.1"
 dependencies = [
  "cc",
  "libsqlite3-sys",

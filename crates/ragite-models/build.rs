@@ -105,6 +105,11 @@ fn ensure_file(cache: &Path, name: &str, expected_sha256: &str) -> PathBuf {
 /// Download `url` to `dest` with curl. curl is present on every GitHub runner
 /// and on developer machines; shelling out keeps the download a small,
 /// auditable step instead of pulling an HTTP client into the build.
+///
+/// The download is safe (and `rust:S9164` is therefore suppressed for this
+/// file): `url` points at a pinned Hugging Face revision and `ensure_file`
+/// verifies the downloaded bytes' SHA-256 against a constant before anything
+/// is linked, so a substituted or tampered file fails the build.
 fn download(url: &str, dest: &Path) {
     let status = Command::new("curl")
         .args(["-fsSL", "--proto", "=https", "--proto-redir", "=https", "-o"])

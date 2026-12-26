@@ -14,6 +14,7 @@ use libsqlite3_sys::{
     sqlite3_create_module_v2, sqlite3_declare_vtab, sqlite3_module, sqlite3_result_blob,
     sqlite3_result_error, sqlite3_result_text, sqlite3_value, sqlite3_vtab, sqlite3_vtab_cursor,
 };
+use ragite::embedding_blob;
 use ragite_embedding::{Embedder, ModelDescriptor, Role};
 use ragite_models::available_models;
 
@@ -375,11 +376,7 @@ fn embed(model: &dyn Embedder, text: &str, role: Role) -> Result<Vec<u8>, String
     let vector = model
         .embed(text, role)
         .map_err(|err| err.message().to_string())?;
-    let mut bytes = Vec::with_capacity(vector.len() * 4);
-    for value in &vector {
-        bytes.extend_from_slice(&value.to_le_bytes());
-    }
-    Ok(bytes)
+    Ok(embedding_blob(&vector))
 }
 
 fn parse_role(role: Option<String>) -> Result<Role, String> {

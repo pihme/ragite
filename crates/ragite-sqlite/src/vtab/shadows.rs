@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 
 use libsqlite3_sys::sqlite3;
-use ragite::{Connection, ModelDescriptor};
+use ragite::{Connection, ModelDescriptor, Storage, id_list};
 
 use super::{ALLOW_CREATE, ALLOW_DROP, Row};
 use crate::sql::{self, Stmt};
@@ -20,62 +20,30 @@ const CHUNK_PROJECTION: &str =
 /// One `SELECT` list for a Document row.
 const DOC_PROJECTION: &str = "doc_id, text, source, format, hash";
 
-struct Bare {
-    chunks: String,
-    documents: String,
-    chunk_rows: String,
-    vec_table: String,
-    fts: String,
-    meta: String,
-}
-
-/// Qualified names. `fts_match` is the quoted bare FTS name used by `MATCH` and `bm25`.
+/// Qualified names for the rows the vtab scans. The names themselves come from
+/// [`Storage`], the single source of truth for the shadow-table naming scheme
+/// (REQ-139). The vec and FTS names live in the shared ranking in `ragite`.
 pub(super) struct Tables {
     pub(super) documents: String,
     pub(super) chunk_rows: String,
-    pub(super) vec_table: String,
-    pub(super) fts: String,
-    pub(super) fts_match: String,
     pub(super) meta: String,
     /// Bare companion name, `<table>_chunks`.
     pub(super) companion: String,
 }
 
-fn bare(table: &str) -> Bare {
-    Bare {
-        chunks: format!("{table}_chunks"),
-        documents: format!("{table}_documents"),
-        chunk_rows: format!("{table}_chunk_rows"),
-        vec_table: format!("{table}_vec"),
-        fts: format!("{table}_fts"),
-        meta: format!("{table}_meta"),
-    }
-}
-
 pub(super) fn tables(schema: &str, table: &str) -> Tables {
-    let names = bare(table);
+    let storage = Storage::new(Some(schema), table);
     Tables {
-        documents: sql::qualified(schema, &names.documents),
-        chunk_rows: sql::qualified(schema, &names.chunk_rows),
-        vec_table: sql::qualified(schema, &names.vec_table),
-        fts: sql::qualified(schema, &names.fts),
-        fts_match: sql::quote_ident(&names.fts),
-        meta: sql::qualified(schema, &names.meta),
-        companion: names.chunks,
+        documents: storage.qualified(&storage.documents()),
+        chunk_rows: storage.qualified(&storage.chunk_rows()),
+        meta: storage.qualified(&storage.meta()),
+        companion: storage.chunks(),
     }
 }
 
 /// Bare names checked before `CREATE`, in the order the storage creates them.
 pub(super) fn occupied_names(table: &str) -> [String; 6] {
-    let names = bare(table);
-    [
-        names.chunks,
-        names.documents,
-        names.chunk_rows,
-        names.meta,
-        names.vec_table,
-        names.fts,
-    ]
+    Storage::new(None, table).bare_names()
 }
 
 /// Create the ordinary storage tables and the companion virtual table.
@@ -88,10 +56,10 @@ pub(super) fn create_storage(
     let conn = unsafe { Connection::from_raw(db.cast()) };
     ragite::create_table_in(&conn, Some(schema), table, descriptor)
         .map_err(|err| err.to_string())?;
-    let names = tables(schema, table);
-    let companion = sql::qualified(schema, &names.companion);
+    let storage = Storage::new(Some(schema), table);
+    let companion = storage.qualified(&storage.chunks());
     let parent = super::args_parent_literal(table);
-    let key = super::drop_key(schema, &names.companion);
+    let key = super::drop_key(schema, &storage.chunks());
     ALLOW_CREATE.lock().expect("create set").insert(key.clone());
     let created = sql::exec(db, &super::companion_create_sql(&companion, &parent));
     ALLOW_CREATE.lock().expect("create set").remove(&key);
@@ -103,14 +71,14 @@ pub(super) fn create_storage(
 }
 
 pub(super) fn destroy_storage(db: *mut sqlite3, schema: &str, table: &str) -> Result<(), String> {
-    let names = bare(table);
-    let key = super::drop_key(schema, &names.chunks);
+    let storage = Storage::new(Some(schema), table);
+    let key = super::drop_key(schema, &storage.chunks());
     ALLOW_DROP.lock().expect("drop set").insert(key.clone());
     let drop_companion = sql::exec(
         db,
         &format!(
             "DROP TABLE IF EXISTS {}",
-            sql::qualified(schema, &names.chunks)
+            storage.qualified(&storage.chunks())
         ),
     );
     ALLOW_DROP.lock().expect("drop set").remove(&key);
@@ -234,31 +202,6 @@ pub(super) fn documents_for_ids(
     rows_in_order(&stmt, doc_ids, read_doc, doc_id_of)
 }
 
-pub(super) fn chunk_doc_ids(
-    db: *mut sqlite3,
-    schema: &str,
-    doc_name: &str,
-    chunk_ids: &[i64],
-) -> Result<HashMap<i64, i64>, String> {
-    if chunk_ids.is_empty() {
-        return Ok(HashMap::new());
-    }
-    let names = tables(schema, doc_name);
-    let stmt = Stmt::prepare(
-        db,
-        &format!(
-            "SELECT chunk_id, doc_id FROM {rows} WHERE chunk_id IN ({list})",
-            rows = names.chunk_rows,
-            list = id_list(chunk_ids),
-        ),
-    )?;
-    let mut map = HashMap::new();
-    while stmt.step()? {
-        map.insert(stmt.column_i64(0), stmt.column_i64(1));
-    }
-    Ok(map)
-}
-
 fn chunk_sql(names: &Tables, tail: &str) -> String {
     format!(
         "SELECT {CHUNK_PROJECTION} FROM {chunks} c JOIN {docs} d ON d.doc_id = c.doc_id {tail}",
@@ -272,13 +215,6 @@ fn doc_sql(names: &Tables, tail: &str) -> String {
         "SELECT {DOC_PROJECTION} FROM {documents} {tail}",
         documents = names.documents,
     )
-}
-
-fn id_list(ids: &[i64]) -> String {
-    ids.iter()
-        .map(|id| id.to_string())
-        .collect::<Vec<_>>()
-        .join(",")
 }
 
 fn read_chunk(stmt: &Stmt) -> Row {

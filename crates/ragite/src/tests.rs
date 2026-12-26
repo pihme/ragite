@@ -15,9 +15,10 @@ use crate::ffi::{self, SQLITE_OK, sqlite3};
 use crate::sql::Stmt;
 use crate::{
     CandidateFilter, Chunk, ChunkContext, ChunkInput, Chunker, Connection, Context, Document,
-    FUSION_DEPTH, ModelDescriptor, QueryEmbedding, SearchRequest, SqlParam, create_table,
-    create_table_in, delete_document, drop_table, drop_table_in, insert_document, open_table,
-    open_table_in, replace_document, search_chunks, search_chunks_with_embedder, search_documents,
+    FUSION_DEPTH, ModelDescriptor, QueryEmbedding, Restriction, SearchRequest, SqlParam,
+    chunk_doc_ids, create_table, create_table_in, delete_document, drop_table, drop_table_in,
+    fts_ids, insert_document, open_table, open_table_in, replace_document, search_chunks,
+    search_chunks_with_embedder, search_documents, vector_ids,
 };
 
 /// A host-owned in-memory database, for tests only.
@@ -2242,4 +2243,40 @@ fn tc_324_a_table_can_live_in_an_attached_schema() {
             "archive.{name} was left behind"
         );
     }
+}
+
+#[test]
+fn tc_shared_ranking_helpers_take_a_chunk_id_restriction() {
+    let db = TestDb::open();
+    let conn = db.conn();
+    let table = create_table(&conn, "docs", &descriptor()).unwrap();
+    let text = "needle";
+    let embedding = [1.0f32, 0.0];
+    for source in ["keep", "drop"] {
+        insert_document(
+            &conn,
+            &table,
+            &doc(source, text),
+            &[chunk(text, 0, text.len(), &embedding)],
+        )
+        .unwrap();
+    }
+
+    // A restriction like the one the SQLite extension's pushed equalities build:
+    // only the first Document's Chunk.
+    let chunk_rows = table.qualified(&table.chunk_rows_table());
+    let restriction = Restriction {
+        sql: format!("SELECT chunk_id FROM {chunk_rows} WHERE doc_id = ?1"),
+        params: &[SqlParam::Integer(1)],
+    };
+
+    let vector = vector_ids(&conn, &table, &[1.0, 0.0], FUSION_DEPTH, Some(&restriction)).unwrap();
+    assert_eq!(vector, vec![1]);
+
+    let full_text = fts_ids(&conn, &table, "needle", FUSION_DEPTH, Some(&restriction)).unwrap();
+    assert_eq!(full_text, vec![1]);
+
+    let doc_of = chunk_doc_ids(&conn, &table, &[1, 2]).unwrap();
+    assert_eq!(doc_of[&1], 1);
+    assert_eq!(doc_of[&2], 2);
 }

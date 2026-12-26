@@ -53,7 +53,7 @@ pub fn insert_document(
     chunks: &[ChunkInput<'_>],
 ) -> Result<i64, Error> {
     validate_embeddings(table, chunks)?;
-    let documents = table.storage(&table.documents_table());
+    let documents = table.qualified(&table.documents_table());
     let stmt = Stmt::prepare(
         conn.db(),
         &format!("INSERT INTO {documents} (source, text, format, hash) VALUES (?1, ?2, ?3, ?4)"),
@@ -77,7 +77,7 @@ pub fn replace_document(
     chunks: &[ChunkInput<'_>],
 ) -> Result<(), Error> {
     validate_embeddings(table, chunks)?;
-    let documents = table.storage(&table.documents_table());
+    let documents = table.qualified(&table.documents_table());
     let update = Stmt::prepare(
         conn.db(),
         &format!(
@@ -101,7 +101,7 @@ pub fn replace_document(
 /// Delete a Document and all of its Chunks. A missing `doc_id` is a no-op.
 pub fn delete_document(conn: &Connection, table: &Table, doc_id: i64) -> Result<(), Error> {
     delete_chunks(conn, table, doc_id)?;
-    let documents = table.storage(&table.documents_table());
+    let documents = table.qualified(&table.documents_table());
     let stmt = Stmt::prepare(
         conn.db(),
         &format!("DELETE FROM {documents} WHERE doc_id = ?1"),
@@ -137,9 +137,9 @@ fn insert_chunks(
     chunks: &[ChunkInput<'_>],
 ) -> Result<(), Error> {
     crate::vec::ensure(conn.db())?;
-    let chunk_rows = table.storage(&table.chunk_rows_table());
-    let vec_table = table.storage(&table.vec_table());
-    let fts = table.storage(&table.fts_table());
+    let chunk_rows = table.qualified(&table.chunk_rows_table());
+    let vec_table = table.qualified(&table.vec_table());
+    let fts = table.qualified(&table.fts_table());
     for chunk in chunks {
         let insert = Stmt::prepare(
             conn.db(),
@@ -181,9 +181,9 @@ fn insert_chunks(
 }
 
 fn delete_chunks(conn: &Connection, table: &Table, doc_id: i64) -> Result<(), Error> {
-    let chunk_rows = table.storage(&table.chunk_rows_table());
-    let vec_table = table.storage(&table.vec_table());
-    let fts = table.storage(&table.fts_table());
+    let chunk_rows = table.qualified(&table.chunk_rows_table());
+    let vec_table = table.qualified(&table.vec_table());
+    let fts = table.qualified(&table.fts_table());
     let select = Stmt::prepare(
         conn.db(),
         &format!("SELECT chunk_id FROM {chunk_rows} WHERE doc_id = ?1"),

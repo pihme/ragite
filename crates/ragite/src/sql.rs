@@ -11,6 +11,7 @@ pub fn quote_ident(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
 }
 
+/// The current error message on `db`, or a fixed string when SQLite has none.
 pub fn errmsg(db: *mut sqlite3) -> String {
     unsafe {
         let ptr = ffi::sqlite3_errmsg(db);
@@ -47,6 +48,7 @@ impl Drop for Stmt {
 }
 
 impl Stmt {
+    /// Prepare `sql` on `db`. The statement is finalized on drop.
     pub fn prepare(db: *mut sqlite3, sql: &str) -> Result<Self, Error> {
         let c_sql = CString::new(sql).map_err(|_| Error::Sql("sql contains a nul".to_string()))?;
         let mut raw = ptr::null_mut();
@@ -58,18 +60,22 @@ impl Stmt {
         Ok(Self { raw })
     }
 
+    /// Bind SQL NULL at `index`.
     pub fn bind_null(&self, index: c_int) -> Result<(), Error> {
         self.check(unsafe { ffi::sqlite3_bind_null(self.raw, index) })
     }
 
+    /// Bind a signed 64-bit integer at `index`.
     pub fn bind_i64(&self, index: c_int, value: i64) -> Result<(), Error> {
         self.check(unsafe { ffi::sqlite3_bind_int64(self.raw, index, value) })
     }
 
+    /// Bind a floating-point value at `index`.
     pub fn bind_double(&self, index: c_int, value: f64) -> Result<(), Error> {
         self.check(unsafe { ffi::sqlite3_bind_double(self.raw, index, value) })
     }
 
+    /// Bind a UTF-8 text value at `index`.
     pub fn bind_text(&self, index: c_int, value: &str) -> Result<(), Error> {
         let rc = unsafe {
             ffi::sqlite3_bind_text(
@@ -83,6 +89,7 @@ impl Stmt {
         self.check(rc)
     }
 
+    /// Bind a binary value at `index`.
     pub fn bind_blob(&self, index: c_int, value: &[u8]) -> Result<(), Error> {
         let rc = unsafe {
             ffi::sqlite3_bind_blob(
@@ -120,6 +127,7 @@ impl Stmt {
         }
     }
 
+    /// The signed 64-bit integer in column `index`.
     pub fn column_i64(&self, index: c_int) -> i64 {
         unsafe { ffi::sqlite3_column_int64(self.raw, index) }
     }
@@ -134,6 +142,7 @@ impl Stmt {
         }
     }
 
+    /// Text column `index`, or `None` when the value is NULL.
     pub fn column_text(&self, index: c_int) -> Option<String> {
         unsafe {
             if ffi::sqlite3_column_type(self.raw, index) == SQLITE_NULL {
@@ -165,11 +174,11 @@ pub fn exec(db: *mut sqlite3, sql: &str) -> Result<(), Error> {
     Ok(())
 }
 
-pub fn last_insert_rowid(db: *mut sqlite3) -> i64 {
+pub(crate) fn last_insert_rowid(db: *mut sqlite3) -> i64 {
     unsafe { ffi::sqlite3_last_insert_rowid(db) }
 }
 
-pub fn changes(db: *mut sqlite3) -> i64 {
+pub(crate) fn changes(db: *mut sqlite3) -> i64 {
     unsafe { i64::from(ffi::sqlite3_changes(db)) }
 }
 

@@ -424,7 +424,7 @@ pub fn vector_ids(
              ORDER BY distance"
         ),
     };
-    let stmt = Stmt::prepare(conn.db(), &sql)?;
+    let stmt = conn.prepare( &sql)?;
     bind_restriction(&stmt, restriction)?;
     let embedding_index = stmt.bind_parameter_index(PARAM_EMBEDDING)?;
     stmt.bind_blob(embedding_index, &crate::vec::embedding_blob(vector))?;
@@ -474,7 +474,7 @@ pub fn fts_ids(
              ORDER BY bm25({fts_bare}) LIMIT {PARAM_DEPTH}"
         ),
     };
-    let stmt = Stmt::prepare(conn.db(), &sql)?;
+    let stmt = conn.prepare( &sql)?;
     bind_restriction(&stmt, restriction)?;
     let fts_index = stmt.bind_parameter_index(PARAM_FTS)?;
     stmt.bind_text(fts_index, &fts_and(&tokens))?;
@@ -498,8 +498,7 @@ pub fn chunk_doc_ids(
         return Ok(map);
     }
     let chunk_rows = table.qualified(&table.chunk_rows_table());
-    let stmt = Stmt::prepare(
-        conn.db(),
+    let stmt = conn.prepare(
         &format!(
             "SELECT chunk_id, doc_id FROM {chunk_rows} WHERE chunk_id IN ({})",
             id_list(ids)
@@ -620,8 +619,7 @@ fn load_hits(
     let ids: Vec<i64> = chunks.iter().map(|chunk| chunk.chunk_id).collect();
     let chunk_rows = table.qualified(&table.chunk_rows_table());
     let documents = table.qualified(&table.documents_table());
-    let stmt = Stmt::prepare(
-        conn.db(),
+    let stmt = conn.prepare(
         &format!(
             "SELECT c.chunk_id, c.doc_id, d.source, c.start, c.end, c.heading_path, c.text, c.meta_json \
              FROM {chunk_rows} c JOIN {documents} d ON d.doc_id = c.doc_id \

@@ -4,7 +4,12 @@
 
 use std::ffi::{c_char, c_int};
 
-pub use ragite::sql::{errmsg, quote_ident};
+pub use ragite::sql::quote_ident;
+
+/// The current error message on `db`.
+pub fn errmsg(db: *mut ragite::sqlite3) -> String {
+    unsafe { ragite::sql::errmsg(db) }
+}
 
 /// Copy `msg` into SQLite's heap so SQLite owns the buffer (for `pz_err`).
 pub fn alloc_text(msg: &str) -> *mut c_char {
@@ -29,7 +34,7 @@ pub struct Stmt {
 impl Stmt {
     /// Prepare `sql` on `db`. The statement is finalized on drop.
     pub fn prepare(db: *mut ragite::sqlite3, sql: &str) -> Result<Self, String> {
-        ragite::sql::Stmt::prepare(db, sql)
+        unsafe { ragite::sql::Stmt::prepare(db, sql) }
             .map(|inner| Stmt { inner })
             .map_err(|err| err.to_string())
     }
@@ -72,10 +77,10 @@ impl Stmt {
 
 /// Run a statement that returns no rows (or whose rows are ignored).
 pub fn exec(db: *mut ragite::sqlite3, sql: &str) -> Result<(), String> {
-    ragite::sql::exec(db, sql).map_err(|err| err.to_string())
+    unsafe { ragite::sql::exec(db, sql) }.map_err(|err| err.to_string())
 }
 
 /// True when `name` is a table or view in `schema`.
 pub fn exists(db: *mut ragite::sqlite3, schema: &str, name: &str) -> Result<bool, String> {
-    ragite::sql::table_exists_in(db, Some(schema), name).map_err(|err| err.to_string())
+    unsafe { ragite::sql::table_exists_in(db, Some(schema), name) }.map_err(|err| err.to_string())
 }

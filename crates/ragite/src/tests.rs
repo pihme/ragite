@@ -63,21 +63,21 @@ impl TestDb {
     }
 
     fn exec(&self, sql: &str) {
-        crate::sql::exec(self.db, sql).unwrap_or_else(|err| panic!("{sql}: {err}"));
+        unsafe { crate::sql::exec(self.db, sql) }.unwrap_or_else(|err| panic!("{sql}: {err}"));
     }
 
     fn try_exec(&self, sql: &str) -> Result<(), Error> {
-        crate::sql::exec(self.db, sql)
+        unsafe { crate::sql::exec(self.db, sql) }
     }
 
     fn scalar_i64(&self, sql: &str) -> i64 {
-        let stmt = Stmt::prepare(self.db, sql).unwrap();
+        let stmt = unsafe { Stmt::prepare(self.db, sql) }.unwrap();
         assert!(stmt.step().unwrap(), "no row for {sql}");
         stmt.column_i64(0)
     }
 
     fn scalar_text(&self, sql: &str) -> Option<String> {
-        let stmt = Stmt::prepare(self.db, sql).unwrap();
+        let stmt = unsafe { Stmt::prepare(self.db, sql) }.unwrap();
         assert!(stmt.step().unwrap(), "no row for {sql}");
         stmt.column_text(0)
     }
@@ -87,7 +87,7 @@ impl TestDb {
         let sql = format!(
             "SELECT chunk_id, doc_id, start, end FROM {table_name}_chunk_rows ORDER BY chunk_id"
         );
-        let stmt = Stmt::prepare(self.db, &sql).unwrap();
+        let stmt = unsafe { Stmt::prepare(self.db, &sql) }.unwrap();
         let mut rows = Vec::new();
         while stmt.step().unwrap() {
             rows.push((
@@ -101,7 +101,7 @@ impl TestDb {
     }
 
     fn table_exists(&self, name: &str) -> bool {
-        crate::sql::table_exists_in(self.db, None, name).unwrap()
+        unsafe { crate::sql::table_exists_in(self.db, None, name) }.unwrap()
     }
 }
 
@@ -385,7 +385,7 @@ fn tc_311_host_table_joins_to_storage_and_returns_positions() {
                JOIN docs_chunk_rows c ON c.doc_id = i.doc_id \
                JOIN docs_documents d ON d.doc_id = i.doc_id \
                WHERE i.item_id = 10";
-    let stmt = Stmt::prepare(db.db, sql).unwrap();
+    let stmt = unsafe { Stmt::prepare(db.db, sql) }.unwrap();
     assert!(stmt.step().unwrap());
     assert_eq!(stmt.column_text(0).as_deref(), Some("wiki"));
     assert_eq!(stmt.column_i64(1), 1);
@@ -2198,11 +2198,11 @@ fn tc_324_a_table_can_live_in_an_attached_schema() {
     ] {
         let attached = format!("archive.{name}");
         assert!(
-            crate::sql::table_exists_in(db.db, Some("archive"), name).unwrap(),
+            unsafe { crate::sql::table_exists_in(db.db, Some("archive"), name) }.unwrap(),
             "{attached} is missing"
         );
         assert!(
-            !crate::sql::table_exists_in(db.db, None, name).unwrap(),
+            !unsafe { crate::sql::table_exists_in(db.db, None, name) }.unwrap(),
             "{name} leaked into main"
         );
     }
@@ -2239,7 +2239,7 @@ fn tc_324_a_table_can_live_in_an_attached_schema() {
     drop_table_in(&conn, Some("archive"), "docs").unwrap();
     for name in ["docs_documents", "docs_meta", "docs_vec", "docs_fts"] {
         assert!(
-            !crate::sql::table_exists_in(db.db, Some("archive"), name).unwrap(),
+            !unsafe { crate::sql::table_exists_in(db.db, Some("archive"), name) }.unwrap(),
             "archive.{name} was left behind"
         );
     }

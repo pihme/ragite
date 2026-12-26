@@ -41,6 +41,22 @@ impl Connection {
     pub(crate) fn db(&self) -> *mut sqlite3 {
         self.db
     }
+
+    /// Prepare `sql` on this connection (safe: the host validated the handle
+    /// when it built this [`Connection`]).
+    pub(crate) fn prepare(&self, sql: &str) -> Result<Stmt, Error> {
+        unsafe { Stmt::prepare(self.db, sql) }
+    }
+
+    /// Run a statement that returns no rows (or whose rows are ignored).
+    pub(crate) fn exec(&self, sql: &str) -> Result<(), Error> {
+        unsafe { sql::exec(self.db, sql) }
+    }
+
+    /// True when `name` is a table or view in `schema`.
+    pub(crate) fn table_exists(&self, schema: Option<&str>, name: &str) -> Result<bool, Error> {
+        unsafe { sql::table_exists_in(self.db, schema, name) }
+    }
 }
 
 /// The storage-object names of one Table, prefixed by the Table name (REQ-139).
@@ -240,7 +256,7 @@ pub fn create_table_in(
         descriptor: descriptor.clone(),
     };
     for occupied in table.storage().storage_tables() {
-        if sql::table_exists_in(conn.db(), table.schema(), &occupied)? {
+        if conn.table_exists( table.schema(), &occupied)? {
             return Err(Error::Sql(format!("table {occupied} already exists")));
         }
     }
@@ -275,8 +291,7 @@ fn create_storage(conn: &Connection, table: &Table, created: &mut Created) -> Re
     let vec_table = table.qualified(&table.vec_table());
     let fts = table.qualified(&table.fts_table());
 
-    sql::exec(
-        conn.db(),
+    conn.exec(
         &format!(
             "CREATE TABLE {documents} (
                 doc_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -288,8 +303,7 @@ fn create_storage(conn: &Connection, table: &Table, created: &mut Created) -> Re
         ),
     )?;
     created.documents = true;
-    sql::exec(
-        conn.db(),
+    conn.exec(
         &format!(
             "CREATE TABLE {chunk_rows} (
                 chunk_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -303,8 +317,7 @@ fn create_storage(conn: &Connection, table: &Table, created: &mut Created) -> Re
         ),
     )?;
     created.chunk_rows = true;
-    sql::exec(
-        conn.db(),
+    conn.exec(
         &format!(
             "CREATE TABLE {meta} (
                 model_id TEXT NOT NULL,
@@ -314,8 +327,7 @@ fn create_storage(conn: &Connection, table: &Table, created: &mut Created) -> Re
         ),
     )?;
     created.meta = true;
-    let insert = Stmt::prepare(
-        conn.db(),
+    let insert = conn.prepare(
         &format!("INSERT INTO {meta} (model_id, dimension, cosine_cutoff) VALUES (?1, ?2, ?3)"),
     )?;
     insert.bind_text(1, descriptor.id())?;
@@ -325,8 +337,7 @@ fn create_storage(conn: &Connection, table: &Table, created: &mut Created) -> Re
 
     // The descriptor is immutable after creation (REQ-130): the database
     // refuses to insert another descriptor row, update it or delete it.
-    sql::exec(
-        conn.db(),
+    conn.exec(
         &format!(
             "CREATE TRIGGER {trigger} BEFORE INSERT ON {meta}
              WHEN (SELECT count(*) FROM {meta_bare}) >= 1
@@ -336,8 +347,7 @@ fn create_storage(conn: &Connection, table: &Table, created: &mut Created) -> Re
         ),
     )?;
     created.insert_trigger = true;
-    sql::exec(
-        conn.db(),
+    conn.exec(
         &format!(
             "CREATE TRIGGER {trigger} BEFORE UPDATE ON {meta}
              BEGIN SELECT RAISE(ABORT, 'table metadata is immutable'); END",
@@ -345,8 +355,7 @@ fn create_storage(conn: &Connection, table: &Table, created: &mut Created) -> Re
         ),
     )?;
     created.update_trigger = true;
-    sql::exec(
-        conn.db(),
+    conn.exec(
         &format!(
             "CREATE TRIGGER {trigger} BEFORE DELETE ON {meta}
              BEGIN SELECT RAISE(ABORT, 'table metadata is immutable'); END",
@@ -355,16 +364,14 @@ fn create_storage(conn: &Connection, table: &Table, created: &mut Created) -> Re
     )?;
     created.delete_trigger = true;
 
-    sql::exec(
-        conn.db(),
+    conn.exec(
         &format!(
             "CREATE VIRTUAL TABLE {vec_table} USING vec0(embedding float[{}] distance_metric=cosine)",
             descriptor.dimension(),
         ),
     )?;
     created.vec = true;
-    sql::exec(
-        conn.db(),
+    conn.exec(
         &format!(
             "CREATE VIRTUAL TABLE {fts} USING fts5(text, tokenize = 'unicode61', content='', contentless_delete=1)"
         ),
@@ -377,20 +384,17 @@ fn create_storage(conn: &Connection, table: &Table, created: &mut Created) -> Re
 /// call created are dropped; a pre-existing object with a colliding name stays.
 fn drop_created(conn: &Connection, table: &Table, created: &Created) {
     if created.fts {
-        let _ = sql::exec(
-            conn.db(),
+        let _ = conn.exec(
             &format!("DROP TABLE IF EXISTS {}", table.qualified(&table.fts_table())),
         );
     }
     if created.vec {
-        let _ = sql::exec(
-            conn.db(),
+        let _ = conn.exec(
             &format!("DROP TABLE IF EXISTS {}", table.qualified(&table.vec_table())),
         );
     }
     if created.delete_trigger {
-        let _ = sql::exec(
-            conn.db(),
+        let _ = conn.exec(
             &format!(
                 "DROP TRIGGER IF EXISTS {}",
                 table.qualified(&format!("{}_meta_immutable_delete", table.name()))
@@ -398,8 +402,7 @@ fn drop_created(conn: &Connection, table: &Table, created: &Created) {
         );
     }
     if created.update_trigger {
-        let _ = sql::exec(
-            conn.db(),
+        let _ = conn.exec(
             &format!(
                 "DROP TRIGGER IF EXISTS {}",
                 table.qualified(&format!("{}_meta_immutable_update", table.name()))
@@ -407,8 +410,7 @@ fn drop_created(conn: &Connection, table: &Table, created: &Created) {
         );
     }
     if created.insert_trigger {
-        let _ = sql::exec(
-            conn.db(),
+        let _ = conn.exec(
             &format!(
                 "DROP TRIGGER IF EXISTS {}",
                 table.qualified(&format!("{}_meta_immutable_insert", table.name()))
@@ -416,8 +418,7 @@ fn drop_created(conn: &Connection, table: &Table, created: &Created) {
         );
     }
     if created.meta {
-        let _ = sql::exec(
-            conn.db(),
+        let _ = conn.exec(
             &format!(
                 "DROP TABLE IF EXISTS {}",
                 table.qualified(&table.meta_table())
@@ -425,8 +426,7 @@ fn drop_created(conn: &Connection, table: &Table, created: &Created) {
         );
     }
     if created.chunk_rows {
-        let _ = sql::exec(
-            conn.db(),
+        let _ = conn.exec(
             &format!(
                 "DROP TABLE IF EXISTS {}",
                 table.qualified(&table.chunk_rows_table())
@@ -434,8 +434,7 @@ fn drop_created(conn: &Connection, table: &Table, created: &Created) {
         );
     }
     if created.documents {
-        let _ = sql::exec(
-            conn.db(),
+        let _ = conn.exec(
             &format!(
                 "DROP TABLE IF EXISTS {}",
                 table.qualified(&table.documents_table())
@@ -456,11 +455,10 @@ pub fn open_table_in(conn: &Connection, schema: Option<&str>, name: &str) -> Res
         descriptor: ModelDescriptor::new("", 0, 0.0),
     };
     let meta = table.qualified(&table.meta_table());
-    if !sql::table_exists_in(conn.db(), schema, &format!("{name}_meta"))? {
+    if !conn.table_exists( schema, &format!("{name}_meta"))? {
         return Err(Error::TableMissing(name.to_string()));
     }
-    let stmt = Stmt::prepare(
-        conn.db(),
+    let stmt = conn.prepare(
         &format!("SELECT model_id, dimension, cosine_cutoff FROM {meta} LIMIT 1"),
     )?;
     if !stmt.step()? {
@@ -497,8 +495,7 @@ pub fn drop_table_in(conn: &Connection, schema: Option<&str>, name: &str) -> Res
         table.documents_table(),
         table.meta_table(),
     ] {
-        sql::exec(
-            conn.db(),
+        conn.exec(
             &format!("DROP TABLE IF EXISTS {}", table.qualified(&storage)),
         )?;
     }

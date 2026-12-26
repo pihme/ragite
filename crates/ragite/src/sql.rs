@@ -12,7 +12,11 @@ pub fn quote_ident(name: &str) -> String {
 }
 
 /// The current error message on `db`, or a fixed string when SQLite has none.
-pub fn errmsg(db: *mut sqlite3) -> String {
+///
+/// # Safety
+///
+/// `db` must be a valid, open SQLite connection.
+pub unsafe fn errmsg(db: *mut sqlite3) -> String {
     unsafe {
         let ptr = ffi::sqlite3_errmsg(db);
         if ptr.is_null() {
@@ -28,9 +32,9 @@ pub fn errmsg(db: *mut sqlite3) -> String {
 /// error.
 fn failure(db: *mut sqlite3, rc: c_int) -> Error {
     if ffi::is_busy(rc) {
-        Error::Busy(errmsg(db))
+        Error::Busy(unsafe { errmsg(db) })
     } else {
-        Error::Sql(errmsg(db))
+        Error::Sql(unsafe { errmsg(db) })
     }
 }
 
@@ -49,7 +53,11 @@ impl Drop for Stmt {
 
 impl Stmt {
     /// Prepare `sql` on `db`. The statement is finalized on drop.
-    pub fn prepare(db: *mut sqlite3, sql: &str) -> Result<Self, Error> {
+    ///
+    /// # Safety
+    ///
+    /// `db` must be a valid, open SQLite connection.
+    pub unsafe fn prepare(db: *mut sqlite3, sql: &str) -> Result<Self, Error> {
         let c_sql = CString::new(sql).map_err(|_| Error::Sql("sql contains a nul".to_string()))?;
         let mut raw = ptr::null_mut();
         let rc =
@@ -168,8 +176,12 @@ impl Stmt {
 }
 
 /// Run a statement that returns no rows (or whose rows are ignored).
-pub fn exec(db: *mut sqlite3, sql: &str) -> Result<(), Error> {
-    let stmt = Stmt::prepare(db, sql)?;
+///
+/// # Safety
+///
+/// `db` must be a valid, open SQLite connection.
+pub unsafe fn exec(db: *mut sqlite3, sql: &str) -> Result<(), Error> {
+    let stmt = unsafe { Stmt::prepare(db, sql) }?;
     while stmt.step()? {}
     Ok(())
 }
@@ -183,14 +195,20 @@ pub(crate) fn changes(db: *mut sqlite3) -> i64 {
 }
 
 /// True when `name` is a table or view in `schema`, or in `main` for `None`.
-pub fn table_exists_in(db: *mut sqlite3, schema: Option<&str>, name: &str) -> Result<bool, Error> {
+///
+/// # Safety
+///
+/// `db` must be a valid, open SQLite connection.
+pub unsafe fn table_exists_in(db: *mut sqlite3, schema: Option<&str>, name: &str) -> Result<bool, Error> {
     let schema = quote_ident(schema.unwrap_or("main"));
-    let stmt = Stmt::prepare(
-        db,
-        &format!(
-            "SELECT 1 FROM {schema}.sqlite_master WHERE name = ?1 AND type IN ('table', 'view')"
-        ),
-    )?;
+    let stmt = unsafe {
+        Stmt::prepare(
+            db,
+            &format!(
+                "SELECT 1 FROM {schema}.sqlite_master WHERE name = ?1 AND type IN ('table', 'view')"
+            ),
+        )
+    }?;
     stmt.bind_text(1, name)?;
     stmt.step()
 }

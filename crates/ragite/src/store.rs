@@ -7,7 +7,7 @@
 use sha2::{Digest, Sha256};
 
 use crate::error::Error;
-use crate::sql::{self, Stmt};
+use crate::sql;
 use crate::table::{Connection, Table};
 
 /// The Document fields a host supplies. Chunks are passed separately.
@@ -54,8 +54,7 @@ pub fn insert_document(
 ) -> Result<i64, Error> {
     validate_embeddings(table, chunks)?;
     let documents = table.qualified(&table.documents_table());
-    let stmt = Stmt::prepare(
-        conn.db(),
+    let stmt = conn.prepare(
         &format!("INSERT INTO {documents} (source, text, format, hash) VALUES (?1, ?2, ?3, ?4)"),
     )?;
     stmt.bind_text(1, document.source)?;
@@ -78,8 +77,7 @@ pub fn replace_document(
 ) -> Result<(), Error> {
     validate_embeddings(table, chunks)?;
     let documents = table.qualified(&table.documents_table());
-    let update = Stmt::prepare(
-        conn.db(),
+    let update = conn.prepare(
         &format!(
             "UPDATE {documents} SET source = ?1, text = ?2, format = ?3, hash = ?4 WHERE doc_id = ?5"
         ),
@@ -102,8 +100,7 @@ pub fn replace_document(
 pub fn delete_document(conn: &Connection, table: &Table, doc_id: i64) -> Result<(), Error> {
     delete_chunks(conn, table, doc_id)?;
     let documents = table.qualified(&table.documents_table());
-    let stmt = Stmt::prepare(
-        conn.db(),
+    let stmt = conn.prepare(
         &format!("DELETE FROM {documents} WHERE doc_id = ?1"),
     )?;
     stmt.bind_i64(1, doc_id)?;
@@ -141,8 +138,7 @@ fn insert_chunks(
     let vec_table = table.qualified(&table.vec_table());
     let fts = table.qualified(&table.fts_table());
     for chunk in chunks {
-        let insert = Stmt::prepare(
-            conn.db(),
+        let insert = conn.prepare(
             &format!(
                 "INSERT INTO {chunk_rows} (doc_id, start, end, heading_path, text, meta_json) \
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6)"
@@ -160,8 +156,7 @@ fn insert_chunks(
         insert.step()?;
         let chunk_id = sql::last_insert_rowid(conn.db());
 
-        let vec_insert = Stmt::prepare(
-            conn.db(),
+        let vec_insert = conn.prepare(
             &format!("INSERT INTO {vec_table} (rowid, embedding) VALUES (?1, ?2)"),
         )?;
         vec_insert.bind_i64(1, chunk_id)?;
@@ -169,8 +164,7 @@ fn insert_chunks(
         vec_insert.step()?;
 
         let indexed = ragite_chunking::embedding_text(chunk.heading_path, chunk.text);
-        let fts_insert = Stmt::prepare(
-            conn.db(),
+        let fts_insert = conn.prepare(
             &format!("INSERT INTO {fts} (rowid, text) VALUES (?1, ?2)"),
         )?;
         fts_insert.bind_i64(1, chunk_id)?;
@@ -184,8 +178,7 @@ fn delete_chunks(conn: &Connection, table: &Table, doc_id: i64) -> Result<(), Er
     let chunk_rows = table.qualified(&table.chunk_rows_table());
     let vec_table = table.qualified(&table.vec_table());
     let fts = table.qualified(&table.fts_table());
-    let select = Stmt::prepare(
-        conn.db(),
+    let select = conn.prepare(
         &format!("SELECT chunk_id FROM {chunk_rows} WHERE doc_id = ?1"),
     )?;
     select.bind_i64(1, doc_id)?;
@@ -194,18 +187,16 @@ fn delete_chunks(conn: &Connection, table: &Table, doc_id: i64) -> Result<(), Er
         ids.push(select.column_i64(0));
     }
     for chunk_id in ids {
-        let vec_delete = Stmt::prepare(
-            conn.db(),
+        let vec_delete = conn.prepare(
             &format!("DELETE FROM {vec_table} WHERE rowid = ?1"),
         )?;
         vec_delete.bind_i64(1, chunk_id)?;
         vec_delete.step()?;
-        let fts_delete = Stmt::prepare(conn.db(), &format!("DELETE FROM {fts} WHERE rowid = ?1"))?;
+        let fts_delete = conn.prepare( &format!("DELETE FROM {fts} WHERE rowid = ?1"))?;
         fts_delete.bind_i64(1, chunk_id)?;
         fts_delete.step()?;
     }
-    let rows = Stmt::prepare(
-        conn.db(),
+    let rows = conn.prepare(
         &format!("DELETE FROM {chunk_rows} WHERE doc_id = ?1"),
     )?;
     rows.bind_i64(1, doc_id)?;

@@ -1,14 +1,13 @@
 name: Model benchmark
 
-# Quality run for one candidate Model (REQ-92). Manual only; never on push.
+# Quality run for the built-in Model (REQ-92). Manual only; never on push.
+# Only the built-in potion-multilingual-128M can be benchmarked: the REQ-130
+# migration removed the "link an arbitrary model at build time" path, and the
+# model weights are fetched and SHA-256-verified by build.rs.
 # CPU costs are measured on the fixed benchmark machine, not here.
 on:
   workflow_dispatch:
     inputs:
-      model:
-        description: "Candidate name from bench/candidates.toml"
-        required: true
-        default: potion-base-8M
       datasets:
         description: "Space-separated MTEB datasets"
         required: true
@@ -38,43 +37,20 @@ jobs:
       - name: Install harness
         run: pip install --require-hashes --only-binary ':all:' -r bench/requirements.txt
       # Workflow inputs are passed as environment variables. Pasting an input
-      # into a run script would let a model name or a dataset string execute as shell.
-      - name: Build extension with the candidate
+      # into a run script would let a dataset string execute as shell.
+      - name: Build extension with the built-in model
         id: build
-        env:
-          MODEL: ${{ inputs.model }}
         run: |
-          python3 - "$MODEL" <<'PY'
-          import os, subprocess, sys, tomllib
-          name = sys.argv[1]
-          with open("bench/candidates.toml", "rb") as fh:
-              models = tomllib.load(fh)["model"]
-          m = next(item for item in models if item["name"] == name)
-          qp = m.get("query_prefix", "")
-          pp = m.get("passage_prefix", "")
-          ext = subprocess.check_output(
-              ["bench/build_model.sh", m["hf"], name, qp, pp], text=True
-          ).strip()
-          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
-              for key, value in (
-                  ("hf", m["hf"]),
-                  ("kind", m["kind"]),
-                  ("pp", pp),
-                  ("ext", ext),
-              ):
-                  fh.write(f"{key}<<RAGITE_VALUE_END\n{value}\nRAGITE_VALUE_END\n")
-          PY
+          ext=$(bench/build_model.sh)
+          echo "ext=$ext" >> "$GITHUB_OUTPUT"
       - name: Parity check against the reference
         env:
           EXT: ${{ steps.build.outputs.ext }}
-          HF: ${{ steps.build.outputs.hf }}
-          KIND: ${{ steps.build.outputs.kind }}
-          PP: ${{ steps.build.outputs.pp }}
-        run: python3 bench/parity/check_parity.py --extension "$EXT" --hf "$HF" --kind "$KIND" --passage-prefix "$PP"
+        run: python3 bench/parity/check_parity.py --extension "$EXT" --hf minishlab/potion-multilingual-128M --kind model2vec
       - name: Quality
         env:
           EXT: ${{ steps.build.outputs.ext }}
-          MODEL: ${{ inputs.model }}
+          MODEL: potion-multilingual-128M
           DATASETS: ${{ inputs.datasets }}
           MAX_DOCS: ${{ inputs.max_docs }}
         run: |
@@ -96,5 +72,5 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()  # keep the datasets that finished when a later one fails
         with:
-          name: bench-${{ inputs.model }}
+          name: bench-potion-multilingual-128M
           path: bench/results/

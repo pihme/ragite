@@ -558,7 +558,7 @@ fn bind_restriction(stmt: &Stmt, restriction: Option<&Restriction<'_>>) -> Resul
     };
     for (offset, param) in restriction.params.iter().enumerate() {
         let index = i32::try_from(offset + 1)
-            .map_err(|_| Error::Sql("too many candidate parameters".to_string()))?;
+            .map_err(|_| Error::Sql("too many restriction parameters".to_string()))?;
         match param {
             SqlParam::Null => stmt.bind_null(index)?,
             SqlParam::Integer(value) => stmt.bind_i64(index, *value)?,
@@ -571,7 +571,7 @@ fn bind_restriction(stmt: &Stmt, restriction: Option<&Restriction<'_>>) -> Resul
 }
 
 /// AND of the query's tokens, each quoted so FTS5 sees no syntax (REQ-75).
-pub fn fts_and(tokens: &[String]) -> String {
+fn fts_and(tokens: &[String]) -> String {
     let mut query = String::new();
     for (index, token) in tokens.iter().enumerate() {
         if index > 0 {

@@ -120,8 +120,14 @@ impl Storage {
 
     /// All bare names in creation order, for collision checks before a create.
     pub fn bare_names(&self) -> [String; 6] {
+        let [documents, chunk_rows, meta, vec, fts] = self.storage_tables();
+        [self.chunks(), documents, chunk_rows, meta, vec, fts]
+    }
+
+    /// The five ordinary storage tables, in creation order (REQ-139). The
+    /// read-only `chunks` companion is the extension's and not among these.
+    pub fn storage_tables(&self) -> [String; 5] {
         [
-            self.chunks(),
             self.documents(),
             self.chunk_rows(),
             self.meta(),
@@ -233,13 +239,7 @@ pub fn create_table_in(
         storage: Storage::new(schema, name),
         descriptor: descriptor.clone(),
     };
-    for occupied in [
-        table.documents_table(),
-        table.chunk_rows_table(),
-        table.meta_table(),
-        table.vec_table(),
-        table.fts_table(),
-    ] {
+    for occupied in table.storage().storage_tables() {
         if sql::table_exists_in(conn.db(), table.schema(), &occupied)? {
             return Err(Error::Sql(format!("table {occupied} already exists")));
         }

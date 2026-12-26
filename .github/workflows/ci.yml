@@ -26,25 +26,29 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
-      actions: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          lfs: false
 
-      # Only this CI job writes the LFS cache, and only on a miss. Pull requests
-      # can seed one copy so a rerun can prove a hit; later PRs restore main's
-      # cache and do not save. Other jobs only restore.
-      - name: Set up Git LFS models
-        uses: ./.github/actions/setup-lfs-models
-        with:
-          save-cache: "true"
+      # Only this CI job saves the model cache, and only on a miss. Pull
+      # requests can seed one copy so a rerun can prove a hit; later PRs
+      # restore main's cache and do not save. Other jobs only restore.
+      - name: Set up built-in models
+        id: setup-models
+        uses: ./.github/actions/setup-models
 
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
       - run: bash .github/scripts/load-nix-env.sh ./nix/bindings
 
       - name: Test
         run: make test
+
+      - name: Save built-in model cache
+        if: steps.setup-models.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ragite-models
+          key: ragite-models-${{ hashFiles('crates/ragite-models/build.rs') }}
+          enableCrossOsArchive: true
 
   # The documented commands without the Makefile, on a fresh checkout (TC-270).
   fresh-checkout:
@@ -53,15 +57,13 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
-      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          lfs: false
           persist-credentials: false
 
-      - name: Set up Git LFS models
-        uses: ./.github/actions/setup-lfs-models
+      - name: Set up built-in models
+        uses: ./.github/actions/setup-models
 
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
       - run: bash .github/scripts/load-nix-env.sh ./nix/sqlite
@@ -80,18 +82,15 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
-      actions: read
     strategy:
       fail-fast: false
       matrix:
         os: [macos-latest, windows-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          lfs: false
 
-      - name: Set up Git LFS models
-        uses: ./.github/actions/setup-lfs-models
+      - name: Set up built-in models
+        uses: ./.github/actions/setup-models
 
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
 
@@ -129,10 +128,10 @@ jobs:
         run: |
           set -euo pipefail
           echo "bash $BASH_VERSION"
-          for t in git git-lfs cargo rustc sqlite3; do
+          for t in git cargo rustc sqlite3; do
             command -v "$t" >/dev/null || { echo "::error::required tool '$t' not on PATH"; exit 1; }
           done
-          git --version; git lfs version; cargo --version
+          git --version; cargo --version
           v=$(sqlite3 -version); echo "sqlite3 $v"
           case "$v" in 3.54.1*) ;; *) echo "::error::expected pinned sqlite3 3.54.1, got: $v"; exit 1;; esac
 
@@ -157,16 +156,14 @@ jobs:
       RUN_SONAR: ${{ secrets.SONAR_TOKEN != '' && github.actor != 'dependabot[bot]' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}
     permissions:
       contents: read
-      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          lfs: false
           # Sonar needs the full history for blame and new-code detection.
           fetch-depth: 0
 
-      - name: Set up Git LFS models
-        uses: ./.github/actions/setup-lfs-models
+      - name: Set up built-in models
+        uses: ./.github/actions/setup-models
 
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
       - run: bash .github/scripts/load-nix-env.sh ./nix/coverage
@@ -217,15 +214,13 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: read
-      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          lfs: false
           persist-credentials: false
 
-      - name: Set up Git LFS models
-        uses: ./.github/actions/setup-lfs-models
+      - name: Set up built-in models
+        uses: ./.github/actions/setup-models
 
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
       - run: bash .github/scripts/load-nix-env.sh ./nix/release
@@ -294,9 +289,10 @@ jobs:
         run: bash .github/scripts/check-release-pr.sh origin/main
 
   # release-plz only sees commits that touch a crate directory. A change to the
-  # workspace Cargo.toml or the built-in Model must refresh the matching
-  # release-inputs.txt file (ragite-sqlite or ragite-models) so the commit reaches
-  # the changelog and the release notes.
+  # workspace Cargo.toml must refresh crates/ragite-sqlite/release-inputs.txt so
+  # the commit reaches the changelog and the release notes. (The built-in Model
+  # is defined inside crates/ragite-models/build.rs, which release-plz already
+  # sees, so it needs no release-inputs file.)
   release-inputs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -308,9 +304,8 @@ jobs:
       - name: Check the release-inputs.txt files
         run: |
           make release-inputs
-          if ! git diff --exit-code -- crates/ragite-sqlite/release-inputs.txt crates/ragite-models/release-inputs.txt \
-             || [ -n "$(git status --porcelain -- crates/ragite-models/release-inputs.txt)" ]; then
-            echo "::error::A release-inputs.txt file is stale or not committed. Run 'make release-inputs' and commit both files, so release-plz lists this change."
+          if ! git diff --exit-code -- crates/ragite-sqlite/release-inputs.txt; then
+            echo "::error::crates/ragite-sqlite/release-inputs.txt is stale. Run 'make release-inputs' and commit it, so release-plz lists this change."
             exit 1
           fi
 
@@ -330,7 +325,6 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
-      actions: read
     concurrency:
       group: release-plz-${{ github.ref }}
       cancel-in-progress: false
@@ -338,12 +332,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
-          # build.rs rejects LFS pointer files, so checkout without LFS here.
-          lfs: false
           persist-credentials: false
 
-      - name: Set up Git LFS models
-        uses: ./.github/actions/setup-lfs-models
+      - name: Set up built-in models
+        uses: ./.github/actions/setup-models
 
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
       - run: bash .github/scripts/load-nix-env.sh ./nix/sqlite
@@ -368,16 +360,14 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: write
-      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
-          lfs: false
           persist-credentials: false
 
-      - name: Set up Git LFS models
-        uses: ./.github/actions/setup-lfs-models
+      - name: Set up built-in models
+        uses: ./.github/actions/setup-models
 
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
       - run: bash .github/scripts/load-nix-env.sh ./nix/release

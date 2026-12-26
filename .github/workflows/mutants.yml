@@ -6,7 +6,6 @@ on:
 
 permissions:
   contents: read
-  actions: write
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -18,13 +17,6 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          lfs: false
-
-      - name: Set up Git LFS models
-        uses: ./.github/actions/setup-lfs-models
-        with:
-          save-cache: "true"
 
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
       - run: bash .github/scripts/load-nix-env.sh ./nix/mutants

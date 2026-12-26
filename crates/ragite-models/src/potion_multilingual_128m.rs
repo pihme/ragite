@@ -1,10 +1,11 @@
 //! The built-in `potion-multilingual-128M` Model2Vec model.
 //!
 //! Weights are Hugging Face `minishlab/potion-multilingual-128M` at commit
-//! `73908c3438cf03b6a01bcb9611d62b23d0726f08` (MIT, 101 languages). The model
-//! card at that revision declares no query or passage prefix, so both prefixes
-//! are empty. The descriptor records dimension 256 and cosine cutoff 1.0
-//! (REQ-114, REQ-115).
+//! `73908c3438cf03b6a01bcb9611d62b23d0726f08` (MIT, 101 languages), fetched
+//! and SHA-256-verified by `build.rs` at build time. The model card at that
+//! revision declares no query or passage prefix, so both prefixes are empty.
+//! The descriptor records dimension 256 and cosine cutoff 1.0 (REQ-114,
+//! REQ-115).
 
 use std::sync::OnceLock;
 
@@ -55,9 +56,9 @@ pub fn model() -> Result<&'static PotionMultilingual128M, EmbedError> {
 impl PotionMultilingual128M {
     fn load() -> Result<Self, EmbedError> {
         let model = StaticModel::from_bytes(
-            include_bytes!("../../../models/potion-multilingual-128M/tokenizer.json"),
+            include_bytes!(concat!(env!("OUT_DIR"), "/tokenizer.json")),
             linked_weights(),
-            include_bytes!("../../../models/potion-multilingual-128M/config.json"),
+            include_bytes!(concat!(env!("OUT_DIR"), "/config.json")),
             None,
         )
         .map_err(|err| EmbedError::new(format!("{MODEL_NAME} failed to load: {err}")))?;

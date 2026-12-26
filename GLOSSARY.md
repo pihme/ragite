@@ -16,6 +16,10 @@ _Avoid_: source
 The media type of a Document's stored text.
 _Avoid_: extension, file type
 
+**Docling schema version**:
+The `version` string in a DoclingDocument. `read_docling` records it exactly as stored; an unknown version adds a warning and never fails the call or statement.
+_Avoid_: schema, document version
+
 **Chunk**:
 A contiguous passage cut from one Document. It does not run across a section boundary. Its start and end name a span of the text it was cut from.
 _Avoid_: passage, snippet, fragment, hit

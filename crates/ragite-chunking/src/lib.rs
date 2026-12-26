@@ -12,6 +12,8 @@ mod markdown;
 mod plain;
 mod split;
 
+pub use docling::DoclingDocument;
+
 #[cfg(any(test, feature = "fuzz-invariants"))]
 mod invariants;
 #[cfg(any(test, feature = "fuzz-invariants"))]
@@ -113,8 +115,21 @@ pub fn chunk_html(text: &str) -> Vec<Chunk> {
 
 /// Cut a DoclingDocument (`application/vnd.docling.document+json`, SPEC
 /// section 5.5). The error names the failed check.
+///
+/// This returns the Chunks only. [`read_docling`] also records the schema
+/// version and reports an unknown version as a warning (REQ-134).
 pub fn chunk_docling(text: &str) -> Result<Vec<Chunk>, String> {
     docling::chunk_docling(text)
+}
+
+/// Read a DoclingDocument and record its schema version (REQ-134).
+///
+/// The returned [`DoclingDocument`] keeps the `version` string exactly as it is
+/// stored, the warnings RAGite noticed, and the Chunks. An unknown version is a
+/// warning; it never fails the call. The Chunks are the same ones
+/// [`chunk_docling`] returns.
+pub fn read_docling(text: &str) -> Result<DoclingDocument, String> {
+    docling::read_docling(text)
 }
 
 /// Built-in cutter for `text/plain`.

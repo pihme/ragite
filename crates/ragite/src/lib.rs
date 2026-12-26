@@ -60,7 +60,8 @@ pub use crate::table::{
 };
 pub use ragite_chunking::unicode61;
 pub use ragite_chunking::{
-    Chunk, ChunkContext, Chunker, DoclingChunker, HtmlChunker, MarkdownChunker, PlainChunker,
-    chunk_docling, chunk_html, chunk_markdown, chunk_plain, embedding_text,
+    Chunk, ChunkContext, Chunker, DoclingChunker, DoclingDocument, HtmlChunker, MarkdownChunker,
+    PlainChunker, chunk_docling, chunk_html, chunk_markdown, chunk_plain, embedding_text,
+    read_docling,
 };
 pub use ragite_embedding::{EmbedError, Embedder, ModelDescriptor, Role};

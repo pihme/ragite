@@ -72,6 +72,10 @@ impl Context {
     /// as cut by the chunker. An unregistered Format, or one with parameters,
     /// fails with [`Error::UnsupportedFormat`]. A chunker failure fails with
     /// [`Error::Chunking`].
+    ///
+    /// A DoclingDocument's schema version and its warnings are recorded by
+    /// [`crate::read_docling`]; an unknown version is a warning there and does
+    /// not fail preparation (REQ-134).
     pub fn prepare(&self, context: &ChunkContext) -> Result<Vec<Chunk>, Error> {
         let canonical = canonical_format(&context.format)?;
         let Some(chunker) = self.chunkers.get(&canonical) else {

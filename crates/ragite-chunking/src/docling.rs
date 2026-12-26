@@ -9,6 +9,15 @@ use crate::split::split_range;
 
 /// Cut a DoclingDocument into Chunks. The error names the failed check.
 pub fn chunk_docling(text: &str) -> Result<Vec<Chunk>, String> {
+    Ok(read_docling(text)?.chunks)
+}
+
+/// Read a DoclingDocument and record its schema version (REQ-134).
+///
+/// The `version` string is kept exactly as stored, and `warnings` holds what
+/// RAGite noticed while reading. An unknown version is a warning; it never
+/// fails the call. The Chunks are cut as [`chunk_docling`] cuts them.
+pub fn read_docling(text: &str) -> Result<DoclingDocument, String> {
     let value: Value = match serde_json::from_str(text) {
         Ok(value) => value,
         Err(_) => return Err("the text is not JSON".to_string()),
@@ -25,7 +34,62 @@ pub fn chunk_docling(text: &str) -> Result<Vec<Chunk>, String> {
             schema_value(schema_name)
         ));
     }
-    Ok(walk(&value))
+    let version = object
+        .get("version")
+        .and_then(Value::as_str)
+        .map(str::to_string);
+    let warnings = match &version {
+        Some(version) if !version_is_known(version) => vec![unknown_version(version)],
+        _ => Vec::new(),
+    };
+    Ok(DoclingDocument {
+        version,
+        warnings,
+        chunks: walk(&value),
+    })
+}
+
+/// The newest Docling schema minor this build reads. `docling-core` 2.110.0,
+/// which `docling-serve` v1.43.0 pins, emits schema 1.13.0 and accepts any
+/// 1.x minor up to it (REQ-134).
+const NEWEST_SCHEMA_MINOR: u64 = 13;
+
+fn parsed_schema(version: &str) -> Option<(u64, u64)> {
+    let mut parts = version.split('.');
+    let (Some(major), Some(minor), Some(patch), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return None;
+    };
+    patch.parse::<u64>().ok()?;
+    Some((major.parse().ok()?, minor.parse().ok()?))
+}
+
+fn version_is_known(version: &str) -> bool {
+    matches!(
+        parsed_schema(version),
+        Some((1, minor)) if minor <= NEWEST_SCHEMA_MINOR
+    )
+}
+
+fn unknown_version(version: &str) -> String {
+    format!(
+        "unknown Docling schema version {version}; this build reads DoclingDocument schema \
+         1.x up to 1.{NEWEST_SCHEMA_MINOR}.0"
+    )
+}
+
+/// A DoclingDocument read by [`read_docling`]: the recorded schema version,
+/// the warnings, and the Chunks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DoclingDocument {
+    /// The `version` string exactly as stored, when the field is a string.
+    pub version: Option<String>,
+    /// Warnings RAGite noticed while reading. An unknown `version` adds one,
+    /// and a warning never fails the call (REQ-134).
+    pub warnings: Vec<String>,
+    /// The Chunks in reading order.
+    pub chunks: Vec<Chunk>,
 }
 
 fn schema_value(value: &Value) -> String {

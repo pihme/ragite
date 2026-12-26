@@ -39,6 +39,8 @@ The repository still has the old layout: `crates/ragite-core` and `crates/ragite
 | 2026-12-25 | `ragite-sqlite` has no default model feature; release and CI builds select a model feature explicitly. | recorded | REQ-130, REQ-138 |
 | 2026-12-25 | The Rust library uses shared ordinary tables directly; the extension adds the virtual table on top; each Table has a per-table `<name>_meta` table for its model descriptor. | recorded | owner discussion |
 | 2026-12-25 | The Rust search API exposes both chunk-level hits and grouped document-level hits. | recorded | REQ-119 |
+| 2026-12-25 | A DoclingDocument's schema version is recorded on the value `read_docling` returns, with the warnings from reading it; an unknown version adds a warning and never fails a call or statement, and the extension prints it to stderr. | recorded | REQ-134, #219 |
+| 2026-12-25 | Real `docling-serve` v1.43.0 output for a text PDF, a scanned PDF and a DOCX with headings and a table lives in `tests/fixtures/docling-v1.43.0/`; tests read it with `include_str!` and never regenerate it. | recorded | #219 |
 | 2026-12-25 | Earlier shapes in RAGite issues #117 and #156 are superseded. | recorded | owner discussion |
 
 ## Implementation details

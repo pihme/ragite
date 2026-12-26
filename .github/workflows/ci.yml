@@ -394,9 +394,9 @@ jobs:
           RELEASES: ${{ steps.release.outputs.releases }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          tag=$(printf '%s' "$RELEASES" | jq -r '.[] | select(.package_name == "ragite-sqlite") | .tag')
+          tag=$(printf '%s' "$RELEASES" | jq -r '.[] | select(.package_name == "ragite") | .tag')
           if [ -z "$tag" ] || [ "$tag" = "null" ]; then
-            echo "ragite-sqlite was not released"
+            echo "ragite was not released"
             exit 0
           fi
           env -u RAGITE_MODEL_PATH -u RAGITE_MODEL_NAME -u RAGITE_MODEL_REVISION -u RAGITE_QUERY_PREFIX -u RAGITE_PASSAGE_PREFIX \

@@ -1,7 +1,7 @@
 # Git-only releases. The crates set publish = false, and the extension
 # bundles vendored weights, so nothing is published to crates.io.
 # A push to main opens a release pull request. Merging that pull request
-# creates the tags and the GitHub Release.
+# creates the tag and the GitHub Release.
 
 [workspace]
 git_only = true
@@ -12,27 +12,40 @@ semver_check = false
 features_always_increment_minor = true
 repo_url = "https://github.com/pihme/ragite"
 
+# The five crates share one version and one release. `ragite` is the core
+# crate: it carries the tag and the GitHub Release, marked pre-release when
+# the version has a `-rc` suffix. The other crates follow its version
+# without a tag or release of their own.
+[[package]]
+name = "ragite"
+version_group = "ragite"
+git_tag_name = "ragite/v{{ version }}"
+git_release_name = "RAGite {{ version }}"
+git_release_type = "auto"
+
 [[package]]
 name = "ragite-chunking"
-release = false
+version_group = "ragite"
+git_tag_enable = false
+git_release_enable = false
 
 [[package]]
 name = "ragite-embedding"
-release = false
-
-[[package]]
-name = "ragite"
-release = false
+version_group = "ragite"
+git_tag_enable = false
+git_release_enable = false
 
 [[package]]
 name = "ragite-models"
-release = false
+version_group = "ragite"
+git_tag_enable = false
+git_release_enable = false
 
 [[package]]
 name = "ragite-sqlite"
 version_group = "ragite"
-git_tag_name = "ragite/v{{ version }}"
-git_release_name = "RAGite {{ version }}"
+git_tag_enable = false
+git_release_enable = false
 
 # Same groups as the release-plz default, plus a Performance group so perf:
 # commits no longer land under Other. Commits marked breaking (`!` or a

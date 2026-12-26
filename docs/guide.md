@@ -136,6 +136,19 @@ SELECT (SELECT count(*) FROM docs WHERE source = 'draft.txt') AS drafts,
 -- expect: "drafts":0,"kept":1
 ```
 
+### Concurrent readers and writers
+
+RAGite stores everything in SQLite, so several connections in one process follow SQLite's rules. For one writer at a time with searches running alongside, open the database file in WAL mode and give every connection its own SQLite handle:
+
+```text
+PRAGMA journal_mode=WAL;   -- once, on the database file
+PRAGMA busy_timeout=5000;  -- per connection; optional, 0 fails a blocked write at once
+```
+
+Under WAL, a search reads the last committed state. It does not fail because another connection is writing, and it never returns half of a Document: the Document, its chunks, vectors and full-text rows either all committed or none did. Readers and the writer run together; SQLite still allows only one write transaction at a time, so a second writer waits for `busy_timeout` and then is refused.
+
+When a write cannot take the lock, SQLite fails the statement with `SQLITE_BUSY` (`database is locked`) and commits nothing from it. A host retries it: roll back its own transaction if it has one open, run the work again, and treat repeated `SQLITE_BUSY` as backpressure. The extension never retries on its own. A host that begins a transaction it will write in uses `BEGIN IMMEDIATE`, so two writers do not upgrade a read transaction and abort each other. The Rust library reports the same case as `ragite::Error::Busy`; see its crate documentation.
+
 ## 3. Searching
 
 ### Hybrid search with MATCH

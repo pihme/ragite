@@ -16,9 +16,21 @@ pub const SQLITE_OK: c_int = 0;
 pub const SQLITE_ROW: c_int = 100;
 pub const SQLITE_DONE: c_int = 101;
 pub const SQLITE_NULL: c_int = 5;
+/// Another connection holds a conflicting lock, or changed the schema.
+pub const SQLITE_BUSY: c_int = 5;
+/// A table is locked inside this connection's own transaction.
+pub const SQLITE_LOCKED: c_int = 6;
 pub const SQLITE_OPEN_READWRITE: c_int = 0x0000_0002;
 pub const SQLITE_OPEN_CREATE: c_int = 0x0000_0004;
 pub const SQLITE_OPEN_MEMORY: c_int = 0x0000_0080;
+
+/// True for the result codes that mean "retry the transaction".
+///
+/// Extended codes such as `SQLITE_BUSY_SNAPSHOT` (517) keep their primary code
+/// in the low byte, so masking reports them as contention too.
+pub fn is_busy(rc: c_int) -> bool {
+    matches!(rc & 0xff, SQLITE_BUSY | SQLITE_LOCKED)
+}
 
 pub type sqlite3_int64 = i64;
 

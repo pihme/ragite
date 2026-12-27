@@ -619,7 +619,7 @@ Unless a case says otherwise:
 
 ## REQ-141
 
-- **TC-326** Rust search accepts a caller SQL candidate query or predicate with bound parameters returning `doc_id` and uses that candidate set for both rankings before the depth cut; Ragite does not know the caller's item fields.
+- **TC-326** Rust search accepts a caller SQL candidate query or predicate with bound parameters returning `doc_id` and uses that candidate set for both rankings before the depth cut; Ragite does not know the caller's item fields. A filter whose SQL uses `:ragite_embedding` or `:ragite_depth` fails and names that parameter. A filter that uses `:ragite_fts` fails when the search runs the full-text ranking, which binds that name, and still restricts a vector-only search. `?1` and any other parameter name still restrict the candidate set. A reserved name inside a string or a comment is not a parameter.
 
 ## REQ-142
 

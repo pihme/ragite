@@ -26,9 +26,10 @@ pub const FUSION_DEPTH: usize = 50;
 const RRF_K: f64 = 60.0;
 const MAX_PASSAGES: usize = 3;
 
-/// Reserved parameter names for the ranking queries. The restriction SQL uses
-/// positional `?` placeholders, so the engine's own parameters are named to
-/// keep the two binding schemes apart. The `ragite_` prefix is reserved.
+/// Parameter names the ranking statements bind themselves. A candidate filter
+/// that uses one of them shares that SQLite parameter with the engine, so the
+/// caller's value is overwritten and the filter silently runs on the engine's
+/// value instead. [`reject_reserved_parameters`] reports that before binding.
 const PARAM_EMBEDDING: &str = ":ragite_embedding";
 const PARAM_DEPTH: &str = ":ragite_depth";
 const PARAM_FTS: &str = ":ragite_fts";
@@ -65,7 +66,9 @@ pub enum CandidateSql<'a> {
 /// before the fusion depth cut. It embeds the SQL in those statements and does
 /// not inspect the caller's tables or item fields (REQ-141). Parameters bind
 /// in SQLite parameter-index order: the first entry binds parameter 1, the
-/// second parameter 2, and so on.
+/// second parameter 2, and so on. The ranking statements bind
+/// `:ragite_embedding`, `:ragite_depth`, and `:ragite_fts`. A filter that uses
+/// a name that search will bind fails instead of sharing that parameter.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CandidateFilter<'a> {
     /// The query or predicate SQL.
@@ -408,6 +411,9 @@ pub fn vector_ids(
     depth: usize,
     restriction: Option<&Restriction<'_>>,
 ) -> Result<Vec<i64>, Error> {
+    if let Some(restriction) = restriction {
+        reject_reserved_parameters(conn, restriction, &[PARAM_EMBEDDING, PARAM_DEPTH])?;
+    }
     let vec_table = table.qualified(&table.vec_table());
     let sql = match restriction {
         Some(r) => format!(
@@ -424,7 +430,7 @@ pub fn vector_ids(
              ORDER BY distance"
         ),
     };
-    let stmt = conn.prepare( &sql)?;
+    let stmt = conn.prepare(&sql)?;
     bind_restriction(&stmt, restriction)?;
     let embedding_index = stmt.bind_parameter_index(PARAM_EMBEDDING)?;
     stmt.bind_blob(embedding_index, &crate::vec::embedding_blob(vector))?;
@@ -454,6 +460,9 @@ pub fn fts_ids(
     depth: usize,
     restriction: Option<&Restriction<'_>>,
 ) -> Result<Vec<i64>, Error> {
+    if let Some(restriction) = restriction {
+        reject_reserved_parameters(conn, restriction, &[PARAM_FTS, PARAM_DEPTH])?;
+    }
     let tokens = ragite_chunking::unicode61::tokens(text);
     if tokens.is_empty() {
         return Ok(Vec::new());
@@ -474,7 +483,7 @@ pub fn fts_ids(
              ORDER BY bm25({fts_bare}) LIMIT {PARAM_DEPTH}"
         ),
     };
-    let stmt = conn.prepare( &sql)?;
+    let stmt = conn.prepare(&sql)?;
     bind_restriction(&stmt, restriction)?;
     let fts_index = stmt.bind_parameter_index(PARAM_FTS)?;
     stmt.bind_text(fts_index, &fts_and(&tokens))?;
@@ -498,12 +507,10 @@ pub fn chunk_doc_ids(
         return Ok(map);
     }
     let chunk_rows = table.qualified(&table.chunk_rows_table());
-    let stmt = conn.prepare(
-        &format!(
-            "SELECT chunk_id, doc_id FROM {chunk_rows} WHERE chunk_id IN ({})",
-            id_list(ids)
-        ),
-    )?;
+    let stmt = conn.prepare(&format!(
+        "SELECT chunk_id, doc_id FROM {chunk_rows} WHERE chunk_id IN ({})",
+        id_list(ids)
+    ))?;
     while stmt.step()? {
         map.insert(stmt.column_i64(0), stmt.column_i64(1));
     }
@@ -547,6 +554,27 @@ fn strip_sql_terminator(sql: &str) -> &str {
         trimmed = rest.trim_end();
     }
     trimmed
+}
+
+/// Fail when `restriction` uses a name in `reserved`.
+///
+/// SQLite keeps one slot per name. Preparing the restriction by itself asks
+/// SQLite which names are real parameters, so a mention inside a string or a
+/// comment is not a collision.
+fn reject_reserved_parameters(
+    conn: &Connection,
+    restriction: &Restriction<'_>,
+    reserved: &[&str],
+) -> Result<(), Error> {
+    let probe = conn.prepare(&restriction.sql)?;
+    for name in reserved {
+        if probe.bind_parameter_index(name).is_ok() {
+            return Err(Error::Sql(format!(
+                "candidate filter uses reserved parameter {name}"
+            )));
+        }
+    }
+    Ok(())
 }
 
 /// Bind a restriction's parameters at positions 1, 2, ... before the ranking's

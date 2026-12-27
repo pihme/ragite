@@ -18,7 +18,7 @@ use crate::{
     FUSION_DEPTH, ModelDescriptor, QueryEmbedding, Restriction, SearchRequest, SqlParam,
     chunk_doc_ids, create_table, create_table_in, delete_document, drop_table, drop_table_in,
     fts_ids, insert_document, open_table, open_table_in, replace_document, search_chunks,
-    search_chunks_with_embedder, search_documents, vector_ids,
+    search_chunks_with_embedder, search_documents, search_documents_with_embedder, vector_ids,
 };
 
 /// A host-owned in-memory database, for tests only.
@@ -2170,6 +2170,313 @@ fn tc_304_tc_329_grouped_search_orders_equal_scores_by_doc_id() {
     );
     assert_eq!(documents[0].passages.len(), 1);
     assert_eq!(documents[1].passages.len(), 1);
+}
+
+#[test]
+fn tc_304_tc_317_tc_322_tc_329_document_embedder_groups_limits_and_applies_cutoff() {
+    let db = TestDb::open();
+    let conn = db.conn();
+    let table = create_table(&conn, "docs", &descriptor()).unwrap();
+
+    // Four Chunks of one Document, progressively farther from the query.
+    let chunks = [
+        chunk("alpha", 0, 5, &[1.0, 0.0]),
+        chunk("beta", 6, 10, &[1.0, 0.1]),
+        chunk("gamma", 11, 16, &[1.0, 0.2]),
+        chunk("delta", 17, 22, &[1.0, 0.3]),
+    ];
+    let doc1 = insert_document(
+        &conn,
+        &table,
+        &doc("long.txt", "alpha beta gamma delta"),
+        &chunks,
+    )
+    .unwrap();
+    let doc2 = insert_document(
+        &conn,
+        &table,
+        &doc("short.txt", "epsilon"),
+        &[chunk("epsilon", 0, 7, &[0.8, 0.6])],
+    )
+    .unwrap();
+
+    // The query text matches no Chunk, so only the vector ranking contributes.
+    // The embedder's own cutoff is wider than the Table's and must not be used.
+    let embedder = RecordingEmbedder::new(
+        ModelDescriptor::new("test-model@rev1", 2, 2.0),
+        vec![1.0, 0.0],
+    );
+    let request = SearchRequest {
+        query_text: Some("nomatch"),
+        query_embedding: None,
+        limit: None,
+        candidate_filter: None,
+    };
+    let documents = search_documents_with_embedder(&conn, &table, &embedder, &request).unwrap();
+    assert_eq!(
+        embedder.calls(),
+        vec![("nomatch".to_string(), Role::Query)],
+        "query text is embedded with the query role"
+    );
+    assert_eq!(documents.len(), 2);
+    assert_eq!(documents[0].doc_id, doc1);
+    assert_eq!(documents[0].score, 1.0 / 61.0);
+    assert_eq!(documents[0].chunk_id, 1);
+    assert_eq!(documents[0].source, "long.txt");
+    assert_eq!(documents[0].passages.len(), 3);
+    assert_eq!(
+        documents[0]
+            .passages
+            .iter()
+            .map(|passage| passage.chunk_id)
+            .collect::<Vec<_>>(),
+        vec![1, 2, 3],
+        "the fourth Chunk is outside the three best passages"
+    );
+    assert_eq!(documents[0].passages[0].score, 1.0 / 61.0);
+    assert_eq!(documents[0].passages[1].score, 1.0 / 62.0);
+    assert_eq!(documents[0].passages[2].score, 1.0 / 63.0);
+    assert_eq!(documents[1].doc_id, doc2);
+    assert_eq!(documents[1].chunk_id, 5);
+    assert_eq!(documents[1].passages.len(), 1);
+
+    // The limit counts Documents, not Chunks.
+    let limited = SearchRequest {
+        query_text: Some("nomatch"),
+        query_embedding: None,
+        limit: Some(1),
+        candidate_filter: None,
+    };
+    let documents = search_documents_with_embedder(&conn, &table, &embedder, &limited).unwrap();
+    assert_eq!(documents.len(), 1);
+    assert_eq!(documents[0].doc_id, doc1);
+    assert_eq!(documents[0].passages.len(), 3);
+    assert_eq!(embedder.calls().len(), 2);
+
+    // A stricter cutoff recorded on the Table drops the farther Document.
+    let strict = ModelDescriptor::new("test-model@rev1", 2, 0.001);
+    let strict_table = create_table(&conn, "strict", &strict).unwrap();
+    insert_document(
+        &conn,
+        &strict_table,
+        &doc("s1", "apple banana"),
+        &[
+            chunk("apple", 0, 5, &[1.0, 0.0]),
+            chunk("banana", 6, 12, &[0.9, 0.1]),
+        ],
+    )
+    .unwrap();
+    let documents =
+        search_documents_with_embedder(&conn, &strict_table, &embedder, &request).unwrap();
+    assert_eq!(documents.len(), 1, "the Table descriptor cutoff is applied");
+    assert_eq!(documents[0].passages[0].chunk, "apple");
+    assert_eq!(documents[0].passages.len(), 1);
+}
+
+#[test]
+fn tc_304_tc_322_tc_329_document_embedder_orders_equal_full_text_scores_by_doc_id() {
+    let db = TestDb::open();
+    let conn = db.conn();
+    let table = create_table(&conn, "docs", &descriptor()).unwrap();
+
+    // doc1 matches the full-text ranking only; doc2 matches the vector ranking
+    // only. Both get the same fused Score, so ordering falls back to doc_id.
+    let doc1 = insert_document(
+        &conn,
+        &table,
+        &doc("text.txt", "apple"),
+        &[chunk("apple", 0, 5, &[0.0, 1.0])],
+    )
+    .unwrap();
+    let doc2 = insert_document(
+        &conn,
+        &table,
+        &doc("vector.txt", "banana"),
+        &[chunk("banana", 0, 6, &[1.0, 0.0])],
+    )
+    .unwrap();
+
+    let embedder = RecordingEmbedder::new(descriptor(), vec![1.0, 0.0]);
+    let request = SearchRequest {
+        query_text: Some("apple"),
+        query_embedding: None,
+        limit: None,
+        candidate_filter: None,
+    };
+    let documents = search_documents_with_embedder(&conn, &table, &embedder, &request).unwrap();
+    assert_eq!(embedder.calls(), vec![("apple".to_string(), Role::Query)]);
+    assert_eq!(documents.len(), 2);
+    assert_eq!(documents[0].score, documents[1].score);
+    assert_eq!(documents[0].score, 1.0 / 61.0);
+    assert_eq!(
+        documents.iter().map(|hit| hit.doc_id).collect::<Vec<_>>(),
+        vec![doc1, doc2]
+    );
+    assert_eq!(documents[0].passages.len(), 1);
+    assert_eq!(documents[0].passages[0].chunk, "apple");
+    assert_eq!(documents[1].passages.len(), 1);
+    assert_eq!(documents[1].passages[0].chunk, "banana");
+}
+
+#[test]
+fn tc_322_tc_326_document_embedder_applies_candidate_filters() {
+    let db = TestDb::open();
+    let conn = db.conn();
+    let table = create_table(&conn, "docs", &descriptor()).unwrap();
+    for (source, text, embedding) in [
+        ("keep", "apple", [1.0f32, 0.0]),
+        ("drop", "apple", [1.0, 0.0]),
+        ("other", "banana", [0.0, 1.0]),
+    ] {
+        insert_document(
+            &conn,
+            &table,
+            &doc(source, text),
+            &[chunk(text, 0, text.len(), &embedding)],
+        )
+        .unwrap();
+    }
+    db.exec("CREATE TABLE items(doc_id INTEGER PRIMARY KEY, source TEXT NOT NULL)");
+    db.exec("INSERT INTO items(doc_id, source) VALUES (1, 'keep'), (2, 'drop'), (3, 'other')");
+
+    let embedder = RecordingEmbedder::new(descriptor(), vec![1.0, 0.0]);
+    let params = [SqlParam::Text("keep")];
+    let filter = CandidateFilter::query("SELECT doc_id FROM items WHERE source = ?1", &params);
+    let request = SearchRequest {
+        query_text: Some("apple"),
+        query_embedding: None,
+        limit: None,
+        candidate_filter: Some(&filter),
+    };
+    let documents = search_documents_with_embedder(&conn, &table, &embedder, &request).unwrap();
+    assert_eq!(documents.len(), 1);
+    assert_eq!(documents[0].doc_id, 1);
+    assert_eq!(documents[0].source, "keep");
+    assert_eq!(documents[0].score, 2.0 / 61.0);
+    assert_eq!(documents[0].passages.len(), 1);
+    assert_eq!(embedder.calls(), vec![("apple".to_string(), Role::Query)]);
+
+    let predicate = CandidateFilter::predicate(
+        "doc_id IN (SELECT doc_id FROM items WHERE source = ?)",
+        &params,
+    );
+    let request = SearchRequest {
+        query_text: Some("apple"),
+        query_embedding: None,
+        limit: None,
+        candidate_filter: Some(&predicate),
+    };
+    let documents = search_documents_with_embedder(&conn, &table, &embedder, &request).unwrap();
+    assert_eq!(documents.len(), 1);
+    assert_eq!(documents[0].source, "keep");
+    assert_eq!(documents[0].score, 2.0 / 61.0);
+
+    // The ranking statements still own these names, so a filter that uses one
+    // fails instead of sharing the engine's parameter.
+    let reserved = |sql: &str| {
+        let filter = CandidateFilter::query(sql, &params);
+        let request = SearchRequest {
+            query_text: Some("apple"),
+            query_embedding: None,
+            limit: None,
+            candidate_filter: Some(&filter),
+        };
+        match search_documents_with_embedder(&conn, &table, &embedder, &request) {
+            Err(Error::Sql(message)) => message,
+            other => panic!("expected a reserved-parameter error for {sql}, got {other:?}"),
+        }
+    };
+    for name in [":ragite_embedding", ":ragite_depth", ":ragite_fts"] {
+        let message = reserved(&format!("SELECT doc_id FROM items WHERE source = {name}"));
+        assert!(message.contains(name), "{message}");
+    }
+
+    // A reserved name inside a string or a comment is not a parameter.
+    let filter = CandidateFilter::query(
+        "SELECT doc_id FROM items WHERE source = ?1 \
+         AND ':ragite_embedding' = ':ragite_embedding' /* :ragite_depth :ragite_fts */",
+        &params,
+    );
+    let request = SearchRequest {
+        query_text: Some("apple"),
+        query_embedding: None,
+        limit: None,
+        candidate_filter: Some(&filter),
+    };
+    let documents = search_documents_with_embedder(&conn, &table, &embedder, &request).unwrap();
+    assert_eq!(documents.len(), 1);
+    assert_eq!(documents[0].doc_id, 1);
+    assert_eq!(documents[0].score, 2.0 / 61.0);
+}
+
+#[test]
+fn tc_322_document_embedder_uses_a_supplied_query_embedding_without_calling() {
+    let db = TestDb::open();
+    let conn = db.conn();
+    let table = create_table(&conn, "docs", &descriptor()).unwrap();
+    let doc1 = insert_document(
+        &conn,
+        &table,
+        &doc("text.txt", "apple"),
+        &[chunk("apple", 0, 5, &[1.0, 0.0])],
+    )
+    .unwrap();
+    let doc2 = insert_document(
+        &conn,
+        &table,
+        &doc("vector.txt", "banana"),
+        &[chunk("banana", 0, 6, &[0.0, 1.0])],
+    )
+    .unwrap();
+
+    // The embedder would return the apple vector. The supplied embedding is
+    // the banana vector, so apple is a full-text hit only.
+    let embedder = RecordingEmbedder::new(descriptor(), vec![1.0, 0.0]);
+    let supplied = query("test-model@rev1", vec![0.0, 1.0]);
+    let request = SearchRequest {
+        query_text: Some("apple"),
+        query_embedding: Some(&supplied),
+        limit: None,
+        candidate_filter: None,
+    };
+    let documents = search_documents_with_embedder(&conn, &table, &embedder, &request).unwrap();
+    assert!(embedder.calls().is_empty(), "embedder was not called");
+    assert_eq!(documents.len(), 2);
+    assert_eq!(documents[0].doc_id, doc1);
+    assert_eq!(
+        documents[0].score,
+        1.0 / 61.0,
+        "full-text hit is still fused"
+    );
+    assert_eq!(documents[0].passages[0].chunk, "apple");
+    assert_eq!(documents[1].doc_id, doc2);
+    assert_eq!(documents[1].score, 1.0 / 61.0);
+    assert_eq!(documents[1].passages[0].chunk, "banana");
+
+    // Vector-only search with a supplied embedding still does not call the
+    // embedder. `:ragite_fts` is not bound, so that name still filters.
+    db.exec("CREATE TABLE items(doc_id INTEGER PRIMARY KEY, source TEXT NOT NULL)");
+    db.exec("INSERT INTO items(doc_id, source) VALUES (1, 'text.txt'), (2, 'vector.txt')");
+    let params = [SqlParam::Text("vector.txt")];
+    let documents = search_documents_with_embedder(
+        &conn,
+        &table,
+        &embedder,
+        &SearchRequest {
+            query_text: None,
+            query_embedding: Some(&supplied),
+            limit: None,
+            candidate_filter: Some(&CandidateFilter::query(
+                "SELECT doc_id FROM items WHERE source = :ragite_fts",
+                &params,
+            )),
+        },
+    )
+    .unwrap();
+    assert!(embedder.calls().is_empty(), "embedder was not called");
+    assert_eq!(documents.len(), 1);
+    assert_eq!(documents[0].doc_id, doc2);
+    assert_eq!(documents[0].score, 1.0 / 61.0);
 }
 
 #[test]

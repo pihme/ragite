@@ -26,7 +26,7 @@ Independent issues and PRs each move on their own. Hand one on as soon as your p
 
 **Branch names:** `<type>/<issue>-<keyword>`, with the Conventional Commits type and the issue number, e.g. `feat/103-render-quality`. Dependabot branches are exempt.
 
-**Before writing code:** fetch the remote (`git fetch <remote>`) and start from the repo's actual target branch. Do not assume `main`: an upstream fork or a Bespoke repo can use another branch. Check the scope against the issue body and its labels; if the scope does not fit, stop and ask instead of widening it.
+**Before writing code:** fetch the remote (`git fetch <remote>`) and start from the repo's actual target branch, in a temporary worktree outside the main checkout — one per unit of work (an issue, a Dependabot bump, a docs fix), so two agents never fight over a working tree. Do not assume `main`: an upstream fork or a Bespoke repo can use another branch. Check the scope against the issue body and its labels; if the scope does not fit, stop and ask instead of widening it.
 
 **No stacked PRs:** start each PR's branch from the repo's actual target branch and open the PR against that branch. If the work depends on an unmerged PR, wait until that PR is merged, then start from the updated target branch; do not base a branch or a PR on another PR's branch.
 
@@ -36,7 +36,7 @@ Independent issues and PRs each move on their own. Hand one on as soon as your p
 
 **Before `ready-for-qa`:** review the pushed SHA, not a local working copy (e.g. `git show <sha>:<file>` or `gh pr diff <n>`). Reproduce the commands and claims independently, and flag anything that could not be verified.
 
-**After merge or close:** check that the tree is clean, remove any temporary worktree and run `git worktree prune`. Delete the merged local branch with `git branch -D`: after a squash merge its commits are not ancestors of the target branch. Leave the main checkout clean and fast-forwarded on the target branch.
+**After merge or close:** remove the temporary worktree that PR was made in (`git worktree remove <path>`, then `git worktree prune`), in the same turn the PR is merged or closed and not later, whatever the PR's kind. Check that its tree is clean first; anything there is either committed or worth stopping for, so `--force` is not the default. Delete the merged local branch with `git branch -D`: after a squash merge its commits are not ancestors of the target branch. Leave the main checkout clean and fast-forwarded on the target branch. Leftovers are how a checkout ends up parked on a merged branch, so the next change starts from the wrong base.
 
 ### Labels and handover
 

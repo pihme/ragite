@@ -2,7 +2,7 @@
 
 Status: version 2 draft. Cases for active requirements are the current set; cases under Outdated requirements remain for history and are not active. Cases carry stable IDs (`TC-n`). Tests cite these IDs, in the test name or a comment. A test may cite more than one case. New cases get the next free number. Removed numbers are not reused.
 
-Each case checks the requirement in its heading. Headings follow [SPEC.md](SPEC.md). Terms are in [GLOSSARY.md](GLOSSARY.md). This file does not add requirements. The case IDs are TC-1 through TC-329.
+Each case checks the requirement in its heading. Headings follow [SPEC.md](SPEC.md). Terms are in [GLOSSARY.md](GLOSSARY.md). This file does not add requirements. The case IDs are TC-1 through TC-330.
 
 ## Conventions
 
@@ -632,6 +632,10 @@ Unless a case says otherwise:
 ## REQ-144
 
 - **TC-329** Rust search exposes chunk-level hits (`doc_id`, `chunk_id`, `score`, `source`, text, `start`, `end`, `heading_path`, `meta_json`) and grouped document-level hits by `doc_id` with best score and best passages; both order by score, then `doc_id`, then `chunk_id`.
+
+## REQ-145
+
+- **TC-330** A database shaped like RAGite 1.1 (`docs` and `docs_chunks` virtual tables, `docs_model.technical_id`, document and chunk shadows, and no `docs_meta`) rejects `SELECT` and `INSERT` with `table docs uses the old schema and must be recreated and re-indexed for 2.0`. The stored document row and an unrelated table stay. `DROP TABLE docs` on one such database, and `DROP TABLE docs_chunks` on another, each remove every `docs*` object, including `docs_model`. `CREATE VIRTUAL TABLE docs USING ragite` then succeeds. `drop_table` on 1.1 shadows removes those shadows, including `docs_model`, in `main` and in an attached schema, and leaves an unrelated table. A current-schema `DROP TABLE docs_chunks` still fails (TC-245).
 
 ## Outdated requirements
 

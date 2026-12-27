@@ -2934,3 +2934,44 @@ fn opening_a_1_1_table_in_an_attached_schema_leaves_its_rows() {
     assert!(!db.table_exists("docs_documents"));
     assert!(!db.table_exists("docs_meta"));
 }
+
+#[test]
+fn dropping_a_1_1_table_removes_the_model_and_leaves_other_tables() {
+    let db = TestDb::open();
+    let conn = db.conn();
+    crate::vec::ensure(db.db).unwrap();
+    db.exec("CREATE TABLE widgets(name TEXT NOT NULL)");
+    db.exec("INSERT INTO widgets(name) VALUES ('kept')");
+    create_v1_shadows(&db, "");
+    drop_table(&conn, "docs").unwrap();
+    let left = text_column(
+        &db,
+        "SELECT name FROM sqlite_master WHERE name LIKE 'docs%' ORDER BY name",
+    );
+    assert!(left.is_empty(), "{left:?}");
+    assert_eq!(
+        open_table(&conn, "docs").unwrap_err(),
+        Error::TableMissing("docs".to_string())
+    );
+    assert_eq!(
+        text_column(&db, "SELECT name FROM widgets"),
+        vec!["kept".to_string()]
+    );
+
+    db.exec("ATTACH ':memory:' AS archive");
+    create_v1_shadows(&db, "archive.");
+    drop_table_in(&conn, Some("archive"), "docs").unwrap();
+    let left = text_column(
+        &db,
+        "SELECT name FROM archive.sqlite_master WHERE name LIKE 'docs%' ORDER BY name",
+    );
+    assert!(left.is_empty(), "{left:?}");
+    assert_eq!(
+        open_table_in(&conn, Some("archive"), "docs").unwrap_err(),
+        Error::TableMissing("docs".to_string())
+    );
+    assert_eq!(
+        text_column(&db, "SELECT name FROM widgets"),
+        vec!["kept".to_string()]
+    );
+}

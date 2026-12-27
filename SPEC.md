@@ -182,6 +182,7 @@ Draft schema of one Table, stored in the same database file. These names are the
 - **REQ-129** (replaces REQ-16 and REQ-19) Each Chunk row exposes `chunk`, `doc_id`, `source`, `start`, `end`, `heading_path`, `meta_json` and `score`; its `rowid` is the Chunk id (REQ-65). `heading_path` is a JSON array of strings, outermost heading first; a plain-text Chunk stores `[]`. `meta_json` is null or a JSON object supplied by the caller's chunker; for a DoclingDocument it remains the object in REQ-20. `start` and `end` count Unicode scalar values as in REQ-31; a caller-supplied chunk supplies its own offsets.
 
 - **REQ-139** The Rust library uses the ordinary storage tables directly through the host connection; the SQLite extension adds the virtual table on top. In addition to the shadow tables in section 5.1, each Table has a `<name>_meta` table holding its model descriptor: model id, dimension and cosine cutoff. The metadata is created with the Table and removed with it.
+- **REQ-145** A table left by RAGite 1.1 has no `<name>_meta`. It has `<name>_model.technical_id` and the 1.1 document and chunk columns. `SELECT`, `INSERT`, `UPDATE`, and `DELETE` fail with `table <name> uses the old schema and must be recreated and re-indexed for 2.0` and leave the stored rows unchanged. `DROP TABLE <name>` and `DROP TABLE <name>_chunks` remove both virtual tables and the 1.1 shadow tables, including `<name>_model`, so `CREATE VIRTUAL TABLE <name> USING ragite` can run in that same database. `drop_table` removes those shadow tables, including `<name>_model`. A current-schema `DROP TABLE <name>_chunks` still fails and leaves both surfaces in place (REQ-90). A missing table, or a table that only shares a name, stays `no table named <name>` and is not written.
 - **REQ-140** `ragite-chunking` defines `Chunk`, a `ChunkContext` with at least `title`, `source`, `format` and `text`, and the `Chunker` trait. The format registry lives in a host-created `ragite` context object, not in the database. The engine prepends the item title as the outermost heading-path entry centrally; a chunker returns heading paths without that item title.
 
 - ~~**REQ-19**~~ **OUTDATED by REQ-129.** Every chunk records its document, its `start` and `end`, and its heading path. `start` and `end` follow REQ-31 and the format's subsection. The heading path is a JSON array of strings, outermost heading first (REQ-56). For every format other than a DoclingDocument, `meta_json` is null (REQ-20).
@@ -332,6 +333,10 @@ These requirements are copied from [requirements/hausteich.md](requirements/haus
 ## 11. Change history
 
 Newest first. An entry names the requirements or constraints it adds or edits, and why. A requirement or constraint marked "Do not reopen" stays closed unless an entry says it was reopened.
+
+### 2026-12-27 — A 1.1 table can be dropped
+
+Added REQ-145. Opening a 1.1 table still refuses to read or write it and does not change its rows. `DROP TABLE` on the document table or the companion removes the virtual tables and the 1.1 shadows, including `<name>_model`, so the name can be created again. TC-330.
 
 ### 2026-12-25 — Hausteich requirements aligned with the shape
 

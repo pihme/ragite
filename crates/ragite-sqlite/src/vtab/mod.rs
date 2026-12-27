@@ -53,8 +53,12 @@ const COL_META: c_int = 6;
 const COL_C_SCORE: c_int = 7;
 
 static ALLOW_DROP: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
-/// Set only around the companion `CREATE` issued by `shadows::create_shadows`.
+/// Set only around the companion `CREATE` issued by `shadows::create_storage`.
 static ALLOW_CREATE: LazyLock<Mutex<HashSet<String>>> =
+    LazyLock::new(|| Mutex::new(HashSet::new()));
+/// Set while `xDestroy` of a legacy companion is dropping the parent. The
+/// parent's destroy must not `DROP` the companion again.
+pub(super) static DROPPING_COMPANION: LazyLock<Mutex<HashSet<String>>> =
     LazyLock::new(|| Mutex::new(HashSet::new()));
 
 pub fn module() -> &'static sqlite3_module {
@@ -89,6 +93,9 @@ struct Vtab {
     schema: String,
     doc_name: String,
     chunks: bool,
+    /// RAGite 1.1 storage. Connect succeeds so `DROP TABLE` can run; reads and
+    /// writes still fail with the upgrade error.
+    legacy: bool,
 }
 
 #[repr(C)]
@@ -257,8 +264,9 @@ unsafe fn connect(
     pp_vtab: *mut *mut sqlite3_vtab,
 ) -> Result<(), String> {
     let args = read_args(argc, argv)?;
-    // A 1.1 virtual table has no `<name>_meta`. Fail before any read or write.
-    shadows::reject_legacy_schema(db, &args.schema, &args.table)?;
+    // A 1.1 virtual table has no `<name>_meta`. Connect still succeeds so
+    // `DROP TABLE` can reach `xDestroy`. Reads and writes check `legacy`.
+    let legacy = shadows::is_legacy_schema(db, &args.schema, &args.table)?;
     let schema_sql = declared_schema(args.chunks, &args.vtab_name);
     let c_schema =
         std::ffi::CString::new(schema_sql).map_err(|_| "table name contains a nul".to_string())?;
@@ -272,6 +280,7 @@ unsafe fn connect(
         schema: args.schema,
         doc_name: args.table,
         chunks: args.chunks,
+        legacy,
     });
     unsafe {
         *pp_vtab = Box::into_raw(vtab).cast();
@@ -496,6 +505,13 @@ unsafe fn best_index(vtab: *mut sqlite3_vtab, info_ptr: *mut sqlite3_index_info)
     if info_ptr.is_null() {
         return SQLITE_ERROR;
     }
+    if !vtab.is_null() {
+        let table = unsafe { &*vtab.cast::<Vtab>() };
+        if table.legacy {
+            set_vtab_error(vtab, &shadows::legacy_message(&table.doc_name));
+            return SQLITE_ERROR;
+        }
+    }
     let chunks = !vtab.is_null() && unsafe { (*vtab.cast::<Vtab>()).chunks };
     let info = unsafe { &mut *info_ptr };
     info.idxNum = IDX_SCAN;
@@ -606,15 +622,53 @@ unsafe fn destroy(vtab: *mut sqlite3_vtab) -> c_int {
         let companion = shadows::tables(&table.schema, &table.doc_name).companion;
         let key = drop_key(&table.schema, &companion);
         let allowed = ALLOW_DROP.lock().expect("drop set").remove(&key);
-        if !allowed {
-            // DROP reports SQLite's generic error. xDestroy's zErrMsg is not copied.
-            set_vtab_error(vtab, &format!("cannot drop companion table: {companion}"));
-            return SQLITE_ERROR;
+        if allowed {
+            unsafe {
+                drop(Box::from_raw(vtab.cast::<Vtab>()));
+            }
+            return SQLITE_OK;
         }
-        unsafe {
-            drop(Box::from_raw(vtab.cast::<Vtab>()));
+        if table.legacy {
+            let schema = table.schema.clone();
+            let name = table.doc_name.clone();
+            let db = table.db;
+            // Drop the parent first. Its xDestroy removes the shadows, and
+            // it must not DROP this companion while that destroy is running.
+            // A failed parent drop leaves the stored rows in place.
+            DROPPING_COMPANION
+                .lock()
+                .expect("dropping set")
+                .insert(key.clone());
+            let dropped = (|| {
+                let parent = ragite::Storage::new(Some(&schema), &name).qualified(&name);
+                if sql::exists(db, &schema, &name)? {
+                    sql::exec(db, &format!("DROP TABLE IF EXISTS {parent}"))?;
+                    if sql::exists(db, &schema, &format!("{name}_documents"))?
+                        || sql::exists(db, &schema, &format!("{name}_model"))?
+                    {
+                        shadows::destroy_storage(db, &schema, &name)?;
+                    }
+                    Ok(())
+                } else {
+                    shadows::destroy_storage(db, &schema, &name)
+                }
+            })();
+            DROPPING_COMPANION
+                .lock()
+                .expect("dropping set")
+                .remove(&key);
+            if let Err(err) = dropped {
+                set_vtab_error(vtab, &format!("drop failed: {err}"));
+                return SQLITE_ERROR;
+            }
+            unsafe {
+                drop(Box::from_raw(vtab.cast::<Vtab>()));
+            }
+            return SQLITE_OK;
         }
-        return SQLITE_OK;
+        // DROP reports SQLite's generic error. xDestroy's zErrMsg is not copied.
+        set_vtab_error(vtab, &format!("cannot drop companion table: {companion}"));
+        return SQLITE_ERROR;
     }
     let schema = table.schema.clone();
     let name = table.doc_name.clone();
@@ -696,6 +750,10 @@ unsafe fn filter(
 ) -> c_int {
     let cursor = unsafe { &mut *cursor.cast::<Cursor>() };
     let vtab = unsafe { &*cursor.base.pVtab.cast::<Vtab>() };
+    if vtab.legacy {
+        set_vtab_error(cursor.base.pVtab, &shadows::legacy_message(&vtab.doc_name));
+        return SQLITE_ERROR;
+    }
     let loaded = if idx_num == IDX_MATCH {
         let query = if argc > 0 && !argv.is_null() {
             value_text(unsafe { *argv }).unwrap_or_default()
@@ -907,6 +965,9 @@ unsafe fn update(
     p_rowid: *mut i64,
 ) -> Result<(), String> {
     let table = unsafe { &*vtab.cast::<Vtab>() };
+    if table.legacy {
+        return Err(shadows::legacy_message(&table.doc_name));
+    }
     if table.chunks {
         let companion = shadows::tables(&table.schema, &table.doc_name).companion;
         return Err(format!("cannot write companion table: {companion}"));

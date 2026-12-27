@@ -423,18 +423,20 @@ fn tc_172_tc_190_tc_191_ids_start_at_one() {
 }
 
 #[test]
-fn tc_77_stored_text_is_unchanged_for_each_format() {
+fn tc_77_tc_307_stored_text_is_unchanged_for_each_format() {
     let rows = ok(
         "CREATE VIRTUAL TABLE docs USING ragite;
+         INSERT INTO docs(text, format) VALUES ('Plain text.', 'text/plain');
          INSERT INTO docs(text, format) VALUES ('# Title', 'text/markdown');
          INSERT INTO docs(text, format) VALUES ('<p>hi</p>', 'text/html');
          INSERT INTO docs(text, format) VALUES ('{\"schema_name\":\"DoclingDocument\"}', 'application/vnd.docling.document+json');
          SELECT text, format FROM docs ORDER BY doc_id;",
     );
-    assert_eq!(cell(&rows, 0, "text"), "# Title");
-    assert_eq!(cell(&rows, 1, "text"), "<p>hi</p>");
+    assert_eq!(cell(&rows, 0, "text"), "Plain text.");
+    assert_eq!(cell(&rows, 1, "text"), "# Title");
+    assert_eq!(cell(&rows, 2, "text"), "<p>hi</p>");
     assert_eq!(
-        cell(&rows, 2, "text"),
+        cell(&rows, 3, "text"),
         "{\"schema_name\":\"DoclingDocument\"}"
     );
 }

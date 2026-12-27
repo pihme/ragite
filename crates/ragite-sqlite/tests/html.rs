@@ -36,7 +36,7 @@ fn tc_95_script_and_style_only_is_stored_without_chunks() {
 }
 
 #[test]
-fn tc_46_tc_97_tc_138_tc_139_tc_141_tc_170_headings() {
+fn tc_46_tc_97_tc_138_tc_139_tc_141_tc_170_tc_298_headings() {
     let rows = ok("CREATE VIRTUAL TABLE docs USING ragite;
          INSERT INTO docs(text, format) VALUES ('<h1>Only</h1>', 'text/html');
          SELECT chunk, start, end, heading_path, meta_json FROM docs_chunks;");

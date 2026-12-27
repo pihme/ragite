@@ -1,6 +1,6 @@
 # RAGite design notes
 
-This document captures technical concepts and decisions about RAGite's shape. Normative requirements live in [SPEC.md](SPEC.md); Hausteich's derived requirements live in [requirements/hausteich.md](requirements/hausteich.md). The shape decisions from 2026-12-25 are recorded in [SPEC.md](SPEC.md) as `REQ-125` through `REQ-138`.
+This document captures technical concepts and decisions about RAGite's shape. Normative requirements live in [SPEC.md](SPEC.md); Hausteich's derived requirements live in [requirements/hausteich.md](requirements/hausteich.md). The shape decisions from 2026-12-25 are recorded in [SPEC.md](SPEC.md) as `REQ-125` through `REQ-144`.
 
 ## Current code shape
 

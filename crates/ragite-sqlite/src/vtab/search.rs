@@ -159,7 +159,7 @@ pub(super) fn plan(surface: Surface, offered: &[UsableEq]) -> MatchPlan {
     // column constraint. When the costs are equal, SQLite keeps only the
     // plan with fewer tables, and that plan is the unconstrained MATCH.
     // An inner join then misses rows that the same join returns as a
-    // CROSS JOIN (REQ-102).
+    // CROSS JOIN (REQ-135).
     let estimated_cost = if columns.is_empty() {
         1_000_000.0
     } else {

@@ -42,6 +42,8 @@ pub enum Error {
     Embedding(String),
     /// No Table with that name exists in the connection.
     TableMissing(String),
+    /// A table created by RAGite 1.1. Version 2.0 does not read or rewrite it.
+    LegacySchema(String),
     /// A Format is unregistered or has parameters (REQ-72, REQ-127).
     UnsupportedFormat(String),
     /// A registered chunker failed while cutting a Document.
@@ -67,6 +69,10 @@ impl fmt::Display for Error {
             ),
             Error::Embedding(message) => write!(formatter, "embedding failed: {message}"),
             Error::TableMissing(name) => write!(formatter, "no table named {name}"),
+            Error::LegacySchema(name) => write!(
+                formatter,
+                "table {name} uses the old schema and must be recreated and re-indexed for 2.0"
+            ),
             Error::UnsupportedFormat(format) => {
                 write!(formatter, "format is not accepted: {format}")
             }

@@ -257,6 +257,8 @@ unsafe fn connect(
     pp_vtab: *mut *mut sqlite3_vtab,
 ) -> Result<(), String> {
     let args = read_args(argc, argv)?;
+    // A 1.1 virtual table has no `<name>_meta`. Fail before any read or write.
+    shadows::reject_legacy_schema(db, &args.schema, &args.table)?;
     let schema_sql = declared_schema(args.chunks, &args.vtab_name);
     let c_schema =
         std::ffi::CString::new(schema_sql).map_err(|_| "table name contains a nul".to_string())?;

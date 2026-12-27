@@ -87,12 +87,33 @@ pub(super) fn destroy_storage(db: *mut sqlite3, schema: &str, table: &str) -> Re
     ragite::drop_table_in(&conn, Some(schema), table).map_err(|err| err.to_string())
 }
 
+/// Fail when `table` is a RAGite 1.1 schema. A missing table is left for the
+/// caller. This does not write.
+pub(super) fn reject_legacy_schema(
+    db: *mut sqlite3,
+    schema: &str,
+    table: &str,
+) -> Result<(), String> {
+    if sql::exists(db, schema, &format!("{table}_meta"))? {
+        return Ok(());
+    }
+    let conn = unsafe { Connection::from_raw(db.cast()) };
+    match ragite::open_table_in(&conn, Some(schema), table) {
+        Err(err @ ragite::Error::LegacySchema(_)) => Err(err.to_string()),
+        Err(ragite::Error::TableMissing(_)) => Ok(()),
+        Err(err) => Err(err.to_string()),
+        Ok(_) => Ok(()),
+    }
+}
+
 /// The model descriptor stored in `<name>_meta` (REQ-130, REQ-139).
 pub(super) fn read_descriptor(
     db: *mut sqlite3,
     schema: &str,
     table: &str,
 ) -> Result<ModelDescriptor, String> {
+    // 1.1 has no `<name>_meta`. Report that before SQLite says the table is missing.
+    reject_legacy_schema(db, schema, table)?;
     let meta = tables(schema, table).meta;
     let stmt = Stmt::prepare(
         db,

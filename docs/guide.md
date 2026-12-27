@@ -1,5 +1,7 @@
 # RAGite user guide
 
+This is the guide for the **SQLite loadable extension** (`libragite.so`), which any application can load into SQLite and use through SQL. If you embed RAGite in a Rust application that brings its own SQLite, read the [Rust library guide](rust-library.md) instead. An example client of the extension is [ragite-demo](https://pihme.github.io/ragite-demo/) ([`pihme/ragite-demo`](https://github.com/pihme/ragite-demo)).
+
 This guide covers everyday use of the RAGite SQLite extension: storing documents, searching them, linking results back to your own data, the embedding functions, and models. Every `sql` block below is run in CI, top to bottom in one `sqlite3` session (TC-271), so the examples work as written. Lines starting with `-- expect:` are checked by that test; they are ordinary SQL comments for you.
 
 The behaviour described here is specified in [SPEC.md](../SPEC.md); requirement ids such as REQ-75 point there.
@@ -89,7 +91,7 @@ SELECT chunk, heading_path, meta_json FROM docs_chunks WHERE source = 'contract.
 
 ### How documents are chunked
 
-Chunking is fixed for a build; there are no chunking parameters to pass. To change it in the code, see [tinkering.md](tinkering.md). In version 1:
+Chunking is fixed for a build; there are no chunking parameters to pass. To change it in the code, see [tinkering.md](tinkering.md). The built-in chunkers cut as follows:
 
 - A chunk holds at most **512 Unicode characters**. A longer paragraph is split after a space, tab, or newline when one falls inside that limit. The next piece starts on such a boundary at least **64 characters** earlier, or further back when that is what lands on a boundary. A stretch with no whitespace is still cut at 512, and the next piece then repeats the last 64 characters. A piece shorter than 64 characters is not repeated.
 - `text/plain`: one chunk per paragraph (paragraphs are separated by a blank line).
@@ -341,6 +343,17 @@ SELECT ragite_table_model('pinned') AS model;
 
 If a database was indexed with a model that the loaded extension does not contain (for example a table from RAGite 0.2, which used potion-base-8M with 256 dimensions), `SELECT` of the stored columns still works, but `MATCH`, `INSERT`, an `UPDATE` of `text` or `format`, and `ragite_embed` on that table fail. `ragite_table_model('<name>')` tells you which model a table needs.
 
+### Upgrading from RAGite 1.1
+
+RAGite 2.0 does not migrate a table created by RAGite 1.1 in place. On such a table, `SELECT`, `INSERT`, `UPDATE` and `DELETE` fail with `table <name> uses the old schema and must be recreated and re-indexed for 2.0` and leave the stored rows unchanged. To upgrade:
+
+1. While the database is still used with RAGite 1.1, export the documents, for example `text`, `source`, `format` and `hash` of the document table, to a file or another table.
+2. With RAGite 2.0 loaded, run `DROP TABLE <name>`. For a 1.1 table this removes both virtual tables and the 1.1 shadow tables, so the name can be created again.
+3. Create the table again with `CREATE VIRTUAL TABLE <name> USING ragite`.
+4. Insert the exported documents again, so they are chunked and embedded by 2.0.
+
+These steps are written as prose on purpose: the `sql` blocks of this guide run in CI in one session, and a 1.1 table cannot be created there. New `doc_id` values are assigned in the new table, so update any mapping you keep (see [section 4](#4-linking-results-to-your-own-data)).
+
 ### Switching to another model (re-indexing)
 
 Vectors from different models are not comparable, so switching means re-indexing. RAGite does not re-embed a table in place; create a new table, copy the documents with `INSERT ... SELECT`, and drop the old one:
@@ -357,7 +370,7 @@ DROP TABLE docs_new;
 
 ### Using a different model
 
-RAGite does **not** load a model at run time, from a path, a URL, or the Hugging Face hub. A different model is chosen **at build time** by selecting a Cargo feature:
+The SQLite loadable extension does **not** load a model at run time, from a path, a URL, or the Hugging Face hub, and it accepts no caller-supplied embeddings. A different model is chosen **at build time** by selecting a Cargo feature. The Rust library is different: besides built-in models from `ragite-models`, the host can supply embeddings itself or implement its own `Embedder` (see the [Rust library guide](rust-library.md#embeddings)).
 
 - The only built-in model today is `potion-multilingual-128M`. The release build selects it with `--features potion-multilingual-128M`; a build with no model feature has no built-in model (REQ-143):
 
@@ -366,6 +379,6 @@ RAGite does **not** load a model at run time, from a path, a URL, or the Hugging
   ```
 
   The resulting extension reports `potion-multilingual-128M@73908c3438cf…` as its one model and default. The weights are fetched from Hugging Face at a pinned revision and SHA-256-verified at build time (`crates/ragite-models/build.rs`). `bench/build_model.sh` runs exactly this command.
-- To use a different model, add a Cargo feature for it in `crates/ragite-models` (a code change, not a build flag) — see [Tinkering with RAGite](tinkering.md). A build may include one or more built-in models; each is reported through `ragite_list_models()`.
+- To use a different model, add a Cargo feature for it in `crates/ragite-models` (a code change, not a build flag) — see [Add a built-in model](tinkering.md#5-add-a-built-in-model) in Tinkering with RAGite. A build may include one or more built-in models; each is reported through `ragite_list_models()`.
 
 Such a build is a separate extension file. Tables created with it store its technical id and can only be searched with it.

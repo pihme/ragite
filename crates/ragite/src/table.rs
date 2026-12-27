@@ -449,15 +449,22 @@ pub fn open_table(conn: &Connection, name: &str) -> Result<Table, Error> {
 }
 
 /// Read an existing Table's descriptor from `<schema>.<name>_meta`.
+///
+/// A RAGite 1.1 table has `<name>_model` instead of `<name>_meta`. Opening it
+/// returns [`Error::LegacySchema`] and does not change the database.
 pub fn open_table_in(conn: &Connection, schema: Option<&str>, name: &str) -> Result<Table, Error> {
+    let meta_name = format!("{name}_meta");
+    if !conn.table_exists(schema, &meta_name)? {
+        if legacy_v1_table(conn, schema, name)? {
+            return Err(Error::LegacySchema(name.to_string()));
+        }
+        return Err(Error::TableMissing(name.to_string()));
+    }
     let table = Table {
         storage: Storage::new(schema, name),
         descriptor: ModelDescriptor::new("", 0, 0.0),
     };
     let meta = table.qualified(&table.meta_table());
-    if !conn.table_exists( schema, &format!("{name}_meta"))? {
-        return Err(Error::TableMissing(name.to_string()));
-    }
     let stmt = conn.prepare(
         &format!("SELECT model_id, dimension, cosine_cutoff FROM {meta} LIMIT 1"),
     )?;
@@ -475,6 +482,61 @@ pub fn open_table_in(conn: &Connection, schema: Option<&str>, name: &str) -> Res
         storage: Storage::new(schema, name),
         descriptor: ModelDescriptor::new(id, dimension, cutoff),
     })
+}
+
+/// True for a RAGite 1.1 table, which 2.0 cannot open.
+///
+/// `ragite/v1.1.10` stored the model id in `<name>_model.technical_id` and did
+/// not create `<name>_meta`. The document and chunk tables must be that
+/// release's columns too, so an empty database or an unrelated table that
+/// only shares a name is not reported as 1.1.
+fn legacy_v1_table(conn: &Connection, schema: Option<&str>, name: &str) -> Result<bool, Error> {
+    if !table_has_columns(conn, schema, &format!("{name}_model"), &["technical_id"])? {
+        return Ok(false);
+    }
+    if !table_has_columns(
+        conn,
+        schema,
+        &format!("{name}_documents"),
+        &["doc_id", "source", "text", "format", "hash"],
+    )? {
+        return Ok(false);
+    }
+    table_has_columns(
+        conn,
+        schema,
+        &format!("{name}_chunk_rows"),
+        &[
+            "chunk_id",
+            "doc_id",
+            "start",
+            "end",
+            "heading_path",
+            "text",
+            "meta_json",
+        ],
+    )
+}
+
+/// True when `table` exists and has every name in `columns`.
+fn table_has_columns(
+    conn: &Connection,
+    schema: Option<&str>,
+    table: &str,
+    columns: &[&str],
+) -> Result<bool, Error> {
+    let stmt = conn.prepare("SELECT name FROM pragma_table_info(?1, ?2)")?;
+    stmt.bind_text(1, table)?;
+    stmt.bind_text(2, schema.unwrap_or("main"))?;
+    let mut present = Vec::new();
+    while stmt.step()? {
+        if let Some(column) = stmt.column_text(0) {
+            present.push(column.to_ascii_lowercase());
+        }
+    }
+    Ok(columns
+        .iter()
+        .all(|column| present.iter().any(|name| name == column)))
 }
 
 /// Drop a Table's storage tables and metadata.

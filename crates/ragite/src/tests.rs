@@ -2280,3 +2280,225 @@ fn tc_shared_ranking_helpers_take_a_chunk_id_restriction() {
     assert_eq!(doc_of[&1], 1);
     assert_eq!(doc_of[&2], 2);
 }
+
+/// One text column, in row order. Used to show a failed open changed nothing.
+fn text_column(db: &TestDb, sql: &str) -> Vec<String> {
+    let stmt = unsafe { Stmt::prepare(db.db, sql) }.unwrap_or_else(|err| panic!("{sql}: {err}"));
+    let mut rows = Vec::new();
+    while stmt.step().unwrap() {
+        rows.push(stmt.column_text(0).unwrap_or_default());
+    }
+    rows
+}
+
+const LEGACY_UPGRADE: &str =
+    "table docs uses the old schema and must be recreated and re-indexed for 2.0";
+
+/// Shadow tables from `ragite/v1.1.10` `create_shadows`. Version 2.0 looks up
+/// `docs_meta` (`main.docs_meta` when the schema is main) and that table does
+/// not exist. The model id lives in `docs_model.technical_id` instead.
+fn create_v1_shadows(db: &TestDb, schema_prefix: &str) {
+    let qualify = |name: &str| {
+        if schema_prefix.is_empty() {
+            name.to_string()
+        } else {
+            format!("{schema_prefix}{name}")
+        }
+    };
+    db.exec(&format!(
+        "CREATE TABLE {} (
+            doc_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            source TEXT NOT NULL,
+            text TEXT NOT NULL,
+            format TEXT NOT NULL,
+            hash TEXT NOT NULL
+        )",
+        qualify("docs_documents")
+    ));
+    db.exec(&format!(
+        "CREATE TABLE {} (
+            chunk_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            doc_id INTEGER NOT NULL,
+            start INTEGER NOT NULL,
+            end INTEGER NOT NULL,
+            heading_path TEXT NOT NULL,
+            text TEXT NOT NULL,
+            meta_json TEXT
+        )",
+        qualify("docs_chunk_rows")
+    ));
+    db.exec(&format!(
+        "CREATE TABLE {} (technical_id TEXT NOT NULL)",
+        qualify("docs_model")
+    ));
+    db.exec(&format!(
+        "CREATE VIRTUAL TABLE {} USING vec0(embedding float[2] distance_metric=cosine)",
+        qualify("docs_vec")
+    ));
+    db.exec(&format!(
+        "CREATE VIRTUAL TABLE {} USING fts5(text, tokenize = 'unicode61', content='', contentless_delete=1)",
+        qualify("docs_fts")
+    ));
+    db.exec(&format!(
+        "INSERT INTO {} (technical_id) VALUES ('potion-retrieval-32M@v1')",
+        qualify("docs_model")
+    ));
+    db.exec(&format!(
+        "INSERT INTO {} (source, text, format, hash) VALUES ('a.txt', 'hello', 'text/plain', 'abc')",
+        qualify("docs_documents")
+    ));
+    db.exec(&format!(
+        "INSERT INTO {} (doc_id, start, end, heading_path, text, meta_json) \
+         VALUES (1, 0, 5, '[]', 'hello', NULL)",
+        qualify("docs_chunk_rows")
+    ));
+    db.exec(&format!(
+        "INSERT INTO {} (rowid, embedding) VALUES (1, X'0000803f00000040')",
+        qualify("docs_vec")
+    ));
+}
+
+fn v1_snapshot(db: &TestDb, schema: &str) -> Vec<Vec<String>> {
+    let master = if schema.is_empty() {
+        "sqlite_master".to_string()
+    } else {
+        format!("{schema}.sqlite_master")
+    };
+    let q = |name: &str| {
+        if schema.is_empty() {
+            name.to_string()
+        } else {
+            format!("{schema}.{name}")
+        }
+    };
+    vec![
+        text_column(
+            db,
+            &format!(
+                "SELECT type || ' ' || name || ' ' || ifnull(sql, '') FROM {master} \
+                 WHERE name LIKE 'docs%' ORDER BY 1"
+            ),
+        ),
+        text_column(
+            db,
+            &format!(
+                "SELECT technical_id FROM {} ORDER BY technical_id",
+                q("docs_model")
+            ),
+        ),
+        text_column(
+            db,
+            &format!(
+                "SELECT doc_id || ' ' || source || ' ' || text || ' ' || format || ' ' || hash \
+                 FROM {} ORDER BY doc_id",
+                q("docs_documents")
+            ),
+        ),
+        text_column(
+            db,
+            &format!(
+                "SELECT chunk_id || ' ' || doc_id || ' ' || start || ' ' || \"end\" || ' ' || \
+                 heading_path || ' ' || text || ' ' || ifnull(meta_json, '') \
+                 FROM {} ORDER BY chunk_id",
+                q("docs_chunk_rows")
+            ),
+        ),
+        text_column(
+            db,
+            &format!(
+                "SELECT rowid || ' ' || hex(embedding) FROM {} ORDER BY rowid",
+                q("docs_vec")
+            ),
+        ),
+    ]
+}
+
+#[test]
+fn opening_a_1_1_table_explains_that_it_must_be_recreated() {
+    let db = TestDb::open();
+    let conn = db.conn();
+    crate::vec::ensure(db.db).unwrap();
+
+    let missing = open_table(&conn, "docs").unwrap_err();
+    assert_eq!(missing, Error::TableMissing("docs".to_string()));
+    assert!(!missing.to_string().contains("old schema"));
+
+    db.exec("CREATE TABLE widgets(id INTEGER PRIMARY KEY, name TEXT NOT NULL)");
+    db.exec("INSERT INTO widgets(name) VALUES ('kept')");
+    db.exec("CREATE TABLE notes_model(technical_id TEXT NOT NULL)");
+    db.exec("INSERT INTO notes_model(technical_id) VALUES ('unrelated')");
+    db.exec("CREATE TABLE plain_documents(id INTEGER PRIMARY KEY)");
+    db.exec("CREATE TABLE plain_chunk_rows(id INTEGER PRIMARY KEY)");
+    db.exec("CREATE TABLE plain_model(id INTEGER PRIMARY KEY, label TEXT NOT NULL)");
+    db.exec("INSERT INTO plain_model(label) VALUES ('not-ragite')");
+    for name in ["docs", "widgets", "notes", "plain"] {
+        let err = open_table(&conn, name).unwrap_err();
+        assert_eq!(err, Error::TableMissing(name.to_string()), "{err}");
+    }
+
+    create_v1_shadows(&db, "");
+    let before = v1_snapshot(&db, "");
+    let unrelated_before = text_column(&db, "SELECT name FROM widgets ORDER BY name");
+
+    let err = open_table(&conn, "docs").unwrap_err();
+    assert_eq!(err, Error::LegacySchema("docs".to_string()));
+    assert_eq!(err.to_string(), LEGACY_UPGRADE);
+    assert_eq!(v1_snapshot(&db, ""), before);
+    assert!(!db.table_exists("docs_meta"));
+
+    // The extension opens with an explicit schema name (`main.docs_meta`).
+    let qualified = open_table_in(&conn, Some("main"), "docs").unwrap_err();
+    assert_eq!(qualified.to_string(), LEGACY_UPGRADE);
+    assert_eq!(v1_snapshot(&db, ""), before);
+
+    let created = create_table(&conn, "docs", &descriptor()).unwrap_err();
+    assert!(created.to_string().contains("already exists"), "{created}");
+    assert_eq!(v1_snapshot(&db, ""), before);
+    assert_eq!(
+        text_column(&db, "SELECT name FROM widgets ORDER BY name"),
+        unrelated_before
+    );
+    assert_eq!(
+        text_column(&db, "SELECT technical_id FROM notes_model"),
+        vec!["unrelated".to_string()]
+    );
+    assert_eq!(
+        text_column(&db, "SELECT label FROM plain_model"),
+        vec!["not-ragite".to_string()]
+    );
+
+    let pages = create_table(&conn, "pages", &descriptor()).unwrap();
+    assert_eq!(
+        open_table(&conn, "pages").unwrap().descriptor(),
+        pages.descriptor()
+    );
+    assert_eq!(
+        open_table(&conn, "docs").unwrap_err().to_string(),
+        LEGACY_UPGRADE
+    );
+    assert_eq!(v1_snapshot(&db, ""), before);
+}
+
+#[test]
+fn opening_a_1_1_table_in_an_attached_schema_leaves_its_rows() {
+    let db = TestDb::open();
+    let conn = db.conn();
+    crate::vec::ensure(db.db).unwrap();
+    db.exec("ATTACH ':memory:' AS archive");
+    create_v1_shadows(&db, "archive.");
+    let before = v1_snapshot(&db, "archive");
+
+    let err = open_table_in(&conn, Some("archive"), "docs").unwrap_err();
+    assert_eq!(err, Error::LegacySchema("docs".to_string()));
+    assert_eq!(
+        err.to_string(),
+        "table docs uses the old schema and must be recreated and re-indexed for 2.0"
+    );
+    assert_eq!(
+        open_table(&conn, "docs").unwrap_err(),
+        Error::TableMissing("docs".to_string())
+    );
+    assert_eq!(v1_snapshot(&db, "archive"), before);
+    assert!(!db.table_exists("docs_documents"));
+    assert!(!db.table_exists("docs_meta"));
+}

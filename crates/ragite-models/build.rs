@@ -13,6 +13,8 @@ use std::process::Command;
 
 use sha2::{Digest, Sha256};
 
+mod fetch;
+
 const WEIGHTS_SYMBOL: &str = "ragite_potion_multilingual_128m_weights";
 
 /// The built-in model, pinned to a Hugging Face revision. The technical id in
@@ -39,6 +41,7 @@ const FILES: &[(&str, &str)] = &[
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=fetch.rs");
     println!("cargo:rerun-if-env-changed=RAGITE_MODEL_CACHE_DIR");
     if std::env::var_os("CARGO_FEATURE_POTION_MULTILINGUAL_128M").is_none() {
         return;
@@ -78,28 +81,21 @@ fn model_cache_dir() -> PathBuf {
 
 /// Return the verified local path of `name`, downloading it first when it is
 /// missing or its SHA-256 no longer matches. A mismatch after a fresh download
-/// fails the build.
+/// fails the build. The temporary file is unique per attempt so two builds
+/// sharing the cache do not overwrite one download, and it is removed when
+/// the download or the hash check fails.
 fn ensure_file(cache: &Path, name: &str, expected_sha256: &str) -> PathBuf {
-    let path = cache.join(name);
-    if path.is_file() && sha256_hex(&path) == expected_sha256 {
-        return path;
-    }
     let url = format!("https://huggingface.co/{HF_REPO}/resolve/{REVISION}/{name}");
-    let tmp = path.with_extension("download");
-    download(&url, &tmp);
-    let actual = sha256_hex(&tmp);
-    if actual != expected_sha256 {
-        let _ = fs::remove_file(&tmp);
-        panic!(
-            "SHA-256 mismatch for {name} downloaded from {url}: expected {expected_sha256}, got {actual}"
-        );
-    }
-    // rename over an existing (corrupt) file is not portable to Windows, so
-    // remove any stale copy first.
-    let _ = fs::remove_file(&path);
-    fs::rename(&tmp, &path)
-        .unwrap_or_else(|err| panic!("cannot move {name} into the model cache: {err}"));
-    path
+    let token = fetch::next_download_token();
+    fetch::ensure_cached_file(
+        cache,
+        name,
+        expected_sha256,
+        &token,
+        |tmp| download(&url, tmp),
+        sha256_hex,
+    )
+    .unwrap_or_else(|err| panic!("cannot fetch {name} from {url}: {err}"))
 }
 
 /// Download `url` to `dest` with curl. curl is present on every GitHub runner
@@ -109,24 +105,29 @@ fn ensure_file(cache: &Path, name: &str, expected_sha256: &str) -> PathBuf {
 /// The download is safe (and `rust:S9164` is therefore suppressed for this
 /// file): `url` points at a pinned Hugging Face revision and `ensure_file`
 /// verifies the downloaded bytes' SHA-256 against a constant before anything
-/// is linked, so a substituted or tampered file fails the build.
-fn download(url: &str, dest: &Path) {
+/// is linked, so a substituted or tampered file fails the build. Retries and
+/// timeouts are bounded; the transfer is HTTPS only.
+fn download(url: &str, dest: &Path) -> std::io::Result<()> {
     let status = Command::new("curl")
-        .args(["-fsSL", "--proto", "=https", "--proto-redir", "=https", "-o"])
-        .arg(dest)
-        .arg(url)
-        .status();
-    match status {
-        Err(err) => panic!("failed to start curl (is curl installed?): {err}"),
-        Ok(code) if !code.success() => panic!("curl failed to download {url} (exit {code})"),
-        Ok(_) => {}
+        .args(fetch::curl_download_args(dest, url))
+        .status()
+        .map_err(|err| {
+            std::io::Error::other(format!("failed to start curl (is curl installed?): {err}"))
+        })?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(std::io::Error::other(format!(
+            "curl failed to download {url} (exit {status})"
+        )))
     }
 }
 
 /// SHA-256 of a file's bytes, as 64 lowercase hex characters.
 fn sha256_hex(path: &Path) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
-    let bytes = fs::read(path).unwrap_or_else(|err| panic!("cannot read {}: {err}", path.display()));
+    let bytes =
+        fs::read(path).unwrap_or_else(|err| panic!("cannot read {}: {err}", path.display()));
     let digest = Sha256::digest(bytes);
     let mut out = String::with_capacity(64);
     for byte in digest {

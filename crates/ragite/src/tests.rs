@@ -15,9 +15,10 @@ use crate::ffi::{self, SQLITE_OK, sqlite3};
 use crate::sql::Stmt;
 use crate::{
     CandidateFilter, Chunk, ChunkContext, ChunkInput, Chunker, Connection, Context, Document,
-    FUSION_DEPTH, ModelDescriptor, QueryEmbedding, SearchRequest, SqlParam, create_table,
-    create_table_in, delete_document, drop_table, drop_table_in, insert_document, open_table,
-    open_table_in, replace_document, search_chunks, search_chunks_with_embedder, search_documents,
+    FUSION_DEPTH, ModelDescriptor, QueryEmbedding, Restriction, SearchRequest, SqlParam,
+    chunk_doc_ids, create_table, create_table_in, delete_document, drop_table, drop_table_in,
+    fts_ids, insert_document, open_table, open_table_in, replace_document, search_chunks,
+    search_chunks_with_embedder, search_documents, vector_ids,
 };
 
 /// A host-owned in-memory database, for tests only.
@@ -62,21 +63,21 @@ impl TestDb {
     }
 
     fn exec(&self, sql: &str) {
-        crate::sql::exec(self.db, sql).unwrap_or_else(|err| panic!("{sql}: {err}"));
+        unsafe { crate::sql::exec(self.db, sql) }.unwrap_or_else(|err| panic!("{sql}: {err}"));
     }
 
     fn try_exec(&self, sql: &str) -> Result<(), Error> {
-        crate::sql::exec(self.db, sql)
+        unsafe { crate::sql::exec(self.db, sql) }
     }
 
     fn scalar_i64(&self, sql: &str) -> i64 {
-        let stmt = Stmt::prepare(self.db, sql).unwrap();
+        let stmt = unsafe { Stmt::prepare(self.db, sql) }.unwrap();
         assert!(stmt.step().unwrap(), "no row for {sql}");
         stmt.column_i64(0)
     }
 
     fn scalar_text(&self, sql: &str) -> Option<String> {
-        let stmt = Stmt::prepare(self.db, sql).unwrap();
+        let stmt = unsafe { Stmt::prepare(self.db, sql) }.unwrap();
         assert!(stmt.step().unwrap(), "no row for {sql}");
         stmt.column_text(0)
     }
@@ -86,7 +87,7 @@ impl TestDb {
         let sql = format!(
             "SELECT chunk_id, doc_id, start, end FROM {table_name}_chunk_rows ORDER BY chunk_id"
         );
-        let stmt = Stmt::prepare(self.db, &sql).unwrap();
+        let stmt = unsafe { Stmt::prepare(self.db, &sql) }.unwrap();
         let mut rows = Vec::new();
         while stmt.step().unwrap() {
             rows.push((
@@ -100,7 +101,7 @@ impl TestDb {
     }
 
     fn table_exists(&self, name: &str) -> bool {
-        crate::sql::table_exists_in(self.db, None, name).unwrap()
+        unsafe { crate::sql::table_exists_in(self.db, None, name) }.unwrap()
     }
 }
 
@@ -384,7 +385,7 @@ fn tc_311_host_table_joins_to_storage_and_returns_positions() {
                JOIN docs_chunk_rows c ON c.doc_id = i.doc_id \
                JOIN docs_documents d ON d.doc_id = i.doc_id \
                WHERE i.item_id = 10";
-    let stmt = Stmt::prepare(db.db, sql).unwrap();
+    let stmt = unsafe { Stmt::prepare(db.db, sql) }.unwrap();
     assert!(stmt.step().unwrap());
     assert_eq!(stmt.column_text(0).as_deref(), Some("wiki"));
     assert_eq!(stmt.column_i64(1), 1);
@@ -2197,11 +2198,11 @@ fn tc_324_a_table_can_live_in_an_attached_schema() {
     ] {
         let attached = format!("archive.{name}");
         assert!(
-            crate::sql::table_exists_in(db.db, Some("archive"), name).unwrap(),
+            unsafe { crate::sql::table_exists_in(db.db, Some("archive"), name) }.unwrap(),
             "{attached} is missing"
         );
         assert!(
-            !crate::sql::table_exists_in(db.db, None, name).unwrap(),
+            !unsafe { crate::sql::table_exists_in(db.db, None, name) }.unwrap(),
             "{name} leaked into main"
         );
     }
@@ -2238,8 +2239,44 @@ fn tc_324_a_table_can_live_in_an_attached_schema() {
     drop_table_in(&conn, Some("archive"), "docs").unwrap();
     for name in ["docs_documents", "docs_meta", "docs_vec", "docs_fts"] {
         assert!(
-            !crate::sql::table_exists_in(db.db, Some("archive"), name).unwrap(),
+            !unsafe { crate::sql::table_exists_in(db.db, Some("archive"), name) }.unwrap(),
             "archive.{name} was left behind"
         );
     }
+}
+
+#[test]
+fn tc_shared_ranking_helpers_take_a_chunk_id_restriction() {
+    let db = TestDb::open();
+    let conn = db.conn();
+    let table = create_table(&conn, "docs", &descriptor()).unwrap();
+    let text = "needle";
+    let embedding = [1.0f32, 0.0];
+    for source in ["keep", "drop"] {
+        insert_document(
+            &conn,
+            &table,
+            &doc(source, text),
+            &[chunk(text, 0, text.len(), &embedding)],
+        )
+        .unwrap();
+    }
+
+    // A restriction like the one the SQLite extension's pushed equalities build:
+    // only the first Document's Chunk.
+    let chunk_rows = table.qualified(&table.chunk_rows_table());
+    let restriction = Restriction {
+        sql: format!("SELECT chunk_id FROM {chunk_rows} WHERE doc_id = ?1"),
+        params: &[SqlParam::Integer(1)],
+    };
+
+    let vector = vector_ids(&conn, &table, &[1.0, 0.0], FUSION_DEPTH, Some(&restriction)).unwrap();
+    assert_eq!(vector, vec![1]);
+
+    let full_text = fts_ids(&conn, &table, "needle", FUSION_DEPTH, Some(&restriction)).unwrap();
+    assert_eq!(full_text, vec![1]);
+
+    let doc_of = chunk_doc_ids(&conn, &table, &[1, 2]).unwrap();
+    assert_eq!(doc_of[&1], 1);
+    assert_eq!(doc_of[&2], 2);
 }

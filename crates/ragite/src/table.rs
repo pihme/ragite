@@ -41,19 +41,46 @@ impl Connection {
     pub(crate) fn db(&self) -> *mut sqlite3 {
         self.db
     }
+
+    /// Prepare `sql` on this connection (safe: the host validated the handle
+    /// when it built this [`Connection`]).
+    pub(crate) fn prepare(&self, sql: &str) -> Result<Stmt, Error> {
+        unsafe { Stmt::prepare(self.db, sql) }
+    }
+
+    /// Run a statement that returns no rows (or whose rows are ignored).
+    pub(crate) fn exec(&self, sql: &str) -> Result<(), Error> {
+        unsafe { sql::exec(self.db, sql) }
+    }
+
+    /// True when `name` is a table or view in `schema`.
+    pub(crate) fn table_exists(&self, schema: Option<&str>, name: &str) -> Result<bool, Error> {
+        unsafe { sql::table_exists_in(self.db, schema, name) }
+    }
 }
 
-/// A Table whose ordinary storage tables live in the host's database.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Table {
-    /// The schema the storage tables live in. `None` is the connection's
-    /// `main` schema; the SQLite extension sets `temp` or an attached schema.
+/// The storage-object names of one Table, prefixed by the Table name (REQ-139).
+///
+/// This is the single source of truth for the shadow-table naming scheme. The
+/// library's write and search path and the SQLite extension's virtual table
+/// both derive their names from here. `documents`, `chunk_rows`, `meta`, `vec`
+/// and `fts` are the ordinary storage tables; `chunks` is the read-only
+/// companion the extension exposes on top.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Storage {
     schema: Option<String>,
     name: String,
-    descriptor: ModelDescriptor,
 }
 
-impl Table {
+impl Storage {
+    /// Names for a Table in `schema` (`None` is the connection's `main` schema).
+    pub fn new(schema: Option<&str>, name: &str) -> Self {
+        Self {
+            schema: schema.map(str::to_string),
+            name: name.to_string(),
+        }
+    }
+
     /// The Document table name, without a schema prefix.
     pub fn name(&self) -> &str {
         &self.name
@@ -64,50 +91,129 @@ impl Table {
         self.schema.as_deref()
     }
 
-    /// The Table's immutable model descriptor (REQ-130).
-    pub fn descriptor(&self) -> &ModelDescriptor {
-        &self.descriptor
-    }
-
     /// The ordinary Document table, `<name>_documents`.
-    pub fn documents_table(&self) -> String {
+    pub fn documents(&self) -> String {
         format!("{}_documents", self.name)
     }
 
     /// The ordinary Chunk table, `<name>_chunk_rows`.
-    pub fn chunk_rows_table(&self) -> String {
+    pub fn chunk_rows(&self) -> String {
         format!("{}_chunk_rows", self.name)
     }
 
     /// The model-descriptor table, `<name>_meta`.
-    pub fn meta_table(&self) -> String {
+    pub fn meta(&self) -> String {
         format!("{}_meta", self.name)
     }
 
-    pub(crate) fn vec_table(&self) -> String {
+    /// The sqlite-vec table, `<name>_vec`.
+    pub fn vec(&self) -> String {
         format!("{}_vec", self.name)
     }
 
-    pub(crate) fn fts_table(&self) -> String {
+    /// The FTS5 table, `<name>_fts`.
+    pub fn fts(&self) -> String {
         format!("{}_fts", self.name)
     }
 
+    /// The read-only companion, `<name>_chunks`.
+    pub fn chunks(&self) -> String {
+        format!("{}_chunks", self.name)
+    }
+
     /// A quoted storage name, schema-qualified when the Table has a schema.
-    pub(crate) fn storage(&self, bare: &str) -> String {
+    pub fn qualified(&self, bare: &str) -> String {
         match self.schema.as_deref() {
             Some(schema) => format!("{}.{}", quote_ident(schema), quote_ident(bare)),
             None => quote_ident(bare),
         }
     }
 
-    pub(crate) fn storage_names(&self) -> [String; 5] {
+    /// The quoted bare FTS name used by `MATCH` and `bm25` (never qualified).
+    pub fn fts_match(&self) -> String {
+        quote_ident(&self.fts())
+    }
+
+    /// All bare names in creation order, for collision checks before a create.
+    pub fn bare_names(&self) -> [String; 6] {
+        let [documents, chunk_rows, meta, vec, fts] = self.storage_tables();
+        [self.chunks(), documents, chunk_rows, meta, vec, fts]
+    }
+
+    /// The five ordinary storage tables, in creation order (REQ-139). The
+    /// read-only `chunks` companion is the extension's and not among these.
+    pub fn storage_tables(&self) -> [String; 5] {
         [
-            self.documents_table(),
-            self.chunk_rows_table(),
-            self.meta_table(),
-            self.vec_table(),
-            self.fts_table(),
+            self.documents(),
+            self.chunk_rows(),
+            self.meta(),
+            self.vec(),
+            self.fts(),
         ]
+    }
+}
+
+/// A Table whose ordinary storage tables live in the host's database.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Table {
+    storage: Storage,
+    descriptor: ModelDescriptor,
+}
+
+impl Table {
+    /// The Document table name, without a schema prefix.
+    pub fn name(&self) -> &str {
+        self.storage.name()
+    }
+
+    /// The schema the storage tables live in, or `None` for `main`.
+    pub fn schema(&self) -> Option<&str> {
+        self.storage.schema()
+    }
+
+    /// The Table's immutable model descriptor (REQ-130).
+    pub fn descriptor(&self) -> &ModelDescriptor {
+        &self.descriptor
+    }
+
+    /// The storage-object names of this Table (single source of truth).
+    pub fn storage(&self) -> &Storage {
+        &self.storage
+    }
+
+    /// The ordinary Document table, `<name>_documents`.
+    pub fn documents_table(&self) -> String {
+        self.storage.documents()
+    }
+
+    /// The ordinary Chunk table, `<name>_chunk_rows`.
+    pub fn chunk_rows_table(&self) -> String {
+        self.storage.chunk_rows()
+    }
+
+    /// The model-descriptor table, `<name>_meta`.
+    pub fn meta_table(&self) -> String {
+        self.storage.meta()
+    }
+
+    /// The sqlite-vec table, `<name>_vec`.
+    pub fn vec_table(&self) -> String {
+        self.storage.vec()
+    }
+
+    /// The FTS5 table, `<name>_fts`.
+    pub fn fts_table(&self) -> String {
+        self.storage.fts()
+    }
+
+    /// The read-only companion, `<name>_chunks`.
+    pub fn chunks_table(&self) -> String {
+        self.storage.chunks()
+    }
+
+    /// A quoted storage name, schema-qualified when the Table has a schema.
+    pub fn qualified(&self, bare: &str) -> String {
+        self.storage.qualified(bare)
     }
 }
 
@@ -146,12 +252,11 @@ pub fn create_table_in(
         ));
     }
     let table = Table {
-        schema: schema.map(str::to_string),
-        name: name.to_string(),
+        storage: Storage::new(schema, name),
         descriptor: descriptor.clone(),
     };
-    for occupied in table.storage_names() {
-        if sql::table_exists_in(conn.db(), table.schema.as_deref(), &occupied)? {
+    for occupied in table.storage().storage_tables() {
+        if conn.table_exists( table.schema(), &occupied)? {
             return Err(Error::Sql(format!("table {occupied} already exists")));
         }
     }
@@ -180,14 +285,13 @@ struct Created {
 fn create_storage(conn: &Connection, table: &Table, created: &mut Created) -> Result<(), Error> {
     let descriptor = table.descriptor();
     crate::vec::ensure(conn.db())?;
-    let documents = table.storage(&table.documents_table());
-    let chunk_rows = table.storage(&table.chunk_rows_table());
-    let meta = table.storage(&table.meta_table());
-    let vec_table = table.storage(&table.vec_table());
-    let fts = table.storage(&table.fts_table());
+    let documents = table.qualified(&table.documents_table());
+    let chunk_rows = table.qualified(&table.chunk_rows_table());
+    let meta = table.qualified(&table.meta_table());
+    let vec_table = table.qualified(&table.vec_table());
+    let fts = table.qualified(&table.fts_table());
 
-    sql::exec(
-        conn.db(),
+    conn.exec(
         &format!(
             "CREATE TABLE {documents} (
                 doc_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -199,8 +303,7 @@ fn create_storage(conn: &Connection, table: &Table, created: &mut Created) -> Re
         ),
     )?;
     created.documents = true;
-    sql::exec(
-        conn.db(),
+    conn.exec(
         &format!(
             "CREATE TABLE {chunk_rows} (
                 chunk_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -214,8 +317,7 @@ fn create_storage(conn: &Connection, table: &Table, created: &mut Created) -> Re
         ),
     )?;
     created.chunk_rows = true;
-    sql::exec(
-        conn.db(),
+    conn.exec(
         &format!(
             "CREATE TABLE {meta} (
                 model_id TEXT NOT NULL,
@@ -225,8 +327,7 @@ fn create_storage(conn: &Connection, table: &Table, created: &mut Created) -> Re
         ),
     )?;
     created.meta = true;
-    let insert = Stmt::prepare(
-        conn.db(),
+    let insert = conn.prepare(
         &format!("INSERT INTO {meta} (model_id, dimension, cosine_cutoff) VALUES (?1, ?2, ?3)"),
     )?;
     insert.bind_text(1, descriptor.id())?;
@@ -236,46 +337,41 @@ fn create_storage(conn: &Connection, table: &Table, created: &mut Created) -> Re
 
     // The descriptor is immutable after creation (REQ-130): the database
     // refuses to insert another descriptor row, update it or delete it.
-    sql::exec(
-        conn.db(),
+    conn.exec(
         &format!(
             "CREATE TRIGGER {trigger} BEFORE INSERT ON {meta}
              WHEN (SELECT count(*) FROM {meta_bare}) >= 1
              BEGIN SELECT RAISE(ABORT, 'table metadata is immutable'); END",
-            trigger = table.storage(&format!("{}_meta_immutable_insert", table.name())),
+            trigger = table.qualified(&format!("{}_meta_immutable_insert", table.name())),
             meta_bare = quote_ident(&table.meta_table()),
         ),
     )?;
     created.insert_trigger = true;
-    sql::exec(
-        conn.db(),
+    conn.exec(
         &format!(
             "CREATE TRIGGER {trigger} BEFORE UPDATE ON {meta}
              BEGIN SELECT RAISE(ABORT, 'table metadata is immutable'); END",
-            trigger = table.storage(&format!("{}_meta_immutable_update", table.name())),
+            trigger = table.qualified(&format!("{}_meta_immutable_update", table.name())),
         ),
     )?;
     created.update_trigger = true;
-    sql::exec(
-        conn.db(),
+    conn.exec(
         &format!(
             "CREATE TRIGGER {trigger} BEFORE DELETE ON {meta}
              BEGIN SELECT RAISE(ABORT, 'table metadata is immutable'); END",
-            trigger = table.storage(&format!("{}_meta_immutable_delete", table.name())),
+            trigger = table.qualified(&format!("{}_meta_immutable_delete", table.name())),
         ),
     )?;
     created.delete_trigger = true;
 
-    sql::exec(
-        conn.db(),
+    conn.exec(
         &format!(
             "CREATE VIRTUAL TABLE {vec_table} USING vec0(embedding float[{}] distance_metric=cosine)",
             descriptor.dimension(),
         ),
     )?;
     created.vec = true;
-    sql::exec(
-        conn.db(),
+    conn.exec(
         &format!(
             "CREATE VIRTUAL TABLE {fts} USING fts5(text, tokenize = 'unicode61', content='', contentless_delete=1)"
         ),
@@ -288,68 +384,60 @@ fn create_storage(conn: &Connection, table: &Table, created: &mut Created) -> Re
 /// call created are dropped; a pre-existing object with a colliding name stays.
 fn drop_created(conn: &Connection, table: &Table, created: &Created) {
     if created.fts {
-        let _ = sql::exec(
-            conn.db(),
-            &format!("DROP TABLE IF EXISTS {}", table.storage(&table.fts_table())),
+        let _ = conn.exec(
+            &format!("DROP TABLE IF EXISTS {}", table.qualified(&table.fts_table())),
         );
     }
     if created.vec {
-        let _ = sql::exec(
-            conn.db(),
-            &format!("DROP TABLE IF EXISTS {}", table.storage(&table.vec_table())),
+        let _ = conn.exec(
+            &format!("DROP TABLE IF EXISTS {}", table.qualified(&table.vec_table())),
         );
     }
     if created.delete_trigger {
-        let _ = sql::exec(
-            conn.db(),
+        let _ = conn.exec(
             &format!(
                 "DROP TRIGGER IF EXISTS {}",
-                table.storage(&format!("{}_meta_immutable_delete", table.name()))
+                table.qualified(&format!("{}_meta_immutable_delete", table.name()))
             ),
         );
     }
     if created.update_trigger {
-        let _ = sql::exec(
-            conn.db(),
+        let _ = conn.exec(
             &format!(
                 "DROP TRIGGER IF EXISTS {}",
-                table.storage(&format!("{}_meta_immutable_update", table.name()))
+                table.qualified(&format!("{}_meta_immutable_update", table.name()))
             ),
         );
     }
     if created.insert_trigger {
-        let _ = sql::exec(
-            conn.db(),
+        let _ = conn.exec(
             &format!(
                 "DROP TRIGGER IF EXISTS {}",
-                table.storage(&format!("{}_meta_immutable_insert", table.name()))
+                table.qualified(&format!("{}_meta_immutable_insert", table.name()))
             ),
         );
     }
     if created.meta {
-        let _ = sql::exec(
-            conn.db(),
+        let _ = conn.exec(
             &format!(
                 "DROP TABLE IF EXISTS {}",
-                table.storage(&table.meta_table())
+                table.qualified(&table.meta_table())
             ),
         );
     }
     if created.chunk_rows {
-        let _ = sql::exec(
-            conn.db(),
+        let _ = conn.exec(
             &format!(
                 "DROP TABLE IF EXISTS {}",
-                table.storage(&table.chunk_rows_table())
+                table.qualified(&table.chunk_rows_table())
             ),
         );
     }
     if created.documents {
-        let _ = sql::exec(
-            conn.db(),
+        let _ = conn.exec(
             &format!(
                 "DROP TABLE IF EXISTS {}",
-                table.storage(&table.documents_table())
+                table.qualified(&table.documents_table())
             ),
         );
     }
@@ -363,16 +451,14 @@ pub fn open_table(conn: &Connection, name: &str) -> Result<Table, Error> {
 /// Read an existing Table's descriptor from `<schema>.<name>_meta`.
 pub fn open_table_in(conn: &Connection, schema: Option<&str>, name: &str) -> Result<Table, Error> {
     let table = Table {
-        schema: schema.map(str::to_string),
-        name: name.to_string(),
+        storage: Storage::new(schema, name),
         descriptor: ModelDescriptor::new("", 0, 0.0),
     };
-    let meta = table.storage(&format!("{name}_meta"));
-    if !sql::table_exists_in(conn.db(), schema, &format!("{name}_meta"))? {
+    let meta = table.qualified(&table.meta_table());
+    if !conn.table_exists( schema, &format!("{name}_meta"))? {
         return Err(Error::TableMissing(name.to_string()));
     }
-    let stmt = Stmt::prepare(
-        conn.db(),
+    let stmt = conn.prepare(
         &format!("SELECT model_id, dimension, cosine_cutoff FROM {meta} LIMIT 1"),
     )?;
     if !stmt.step()? {
@@ -386,8 +472,7 @@ pub fn open_table_in(conn: &Connection, schema: Option<&str>, name: &str) -> Res
         .column_double(2)
         .ok_or_else(|| Error::Sql("cosine cutoff is NULL".to_string()))?;
     Ok(Table {
-        schema: schema.map(str::to_string),
-        name: name.to_string(),
+        storage: Storage::new(schema, name),
         descriptor: ModelDescriptor::new(id, dimension, cutoff),
     })
 }
@@ -400,8 +485,7 @@ pub fn drop_table(conn: &Connection, name: &str) -> Result<(), Error> {
 /// Drop a Table's storage tables and metadata in a specific schema.
 pub fn drop_table_in(conn: &Connection, schema: Option<&str>, name: &str) -> Result<(), Error> {
     let table = Table {
-        schema: schema.map(str::to_string),
-        name: name.to_string(),
+        storage: Storage::new(schema, name),
         descriptor: ModelDescriptor::new("", 0, 0.0),
     };
     for storage in [
@@ -411,9 +495,8 @@ pub fn drop_table_in(conn: &Connection, schema: Option<&str>, name: &str) -> Res
         table.documents_table(),
         table.meta_table(),
     ] {
-        sql::exec(
-            conn.db(),
-            &format!("DROP TABLE IF EXISTS {}", table.storage(&storage)),
+        conn.exec(
+            &format!("DROP TABLE IF EXISTS {}", table.qualified(&storage)),
         )?;
     }
     Ok(())

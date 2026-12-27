@@ -13,7 +13,7 @@ use crate::sql;
 /// Make `vec0` available on `db`. Calling it when sqlite-vec is already
 /// registered is a no-op.
 pub fn ensure(db: *mut sqlite3) -> Result<(), Error> {
-    if sql::exec(db, "SELECT vec_version()").is_ok() {
+    if unsafe { sql::exec(db, "SELECT vec_version()") }.is_ok() {
         return Ok(());
     }
     #[cfg(all(feature = "loadable-extension", not(test)))]

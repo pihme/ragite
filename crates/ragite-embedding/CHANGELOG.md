@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.1](https://github.com/pihme/ragite/compare/ragite-embedding-v2.0.0...ragite-embedding-v2.0.1) - 2026-12-27
+
+### Added
+
+- expand crate boundaries and embedding contracts ([#223](https://github.com/pihme/ragite/pull/223))
+
+### Other
+
+- release 2.0.0 and re-enable release-plz ([#262](https://github.com/pihme/ragite/pull/262))
+- release 2.0.0-rc.2 ([#259](https://github.com/pihme/ragite/pull/259))
+- release 2.0.0-rc.1 and pause release-plz
+
 ## [2.0.0](https://github.com/pihme/ragite/compare/ragite/v1.1.10...ragite/v2.0.0) - 2026-12-27
 
 The five crates share one version and one release, linked to the `ragite` crate. This release contains the changes recorded under 2.0.0-rc.1 and 2.0.0-rc.2.

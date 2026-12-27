@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.1](https://github.com/pihme/ragite/compare/ragite/v2.0.0...ragite/v2.0.1) - 2026-12-27
+
+### Other
+
+- clean up SPEC.md for RAGite 2.0.0 and update references ([#266](https://github.com/pihme/ragite/pull/266))
+
 ## [2.0.0](https://github.com/pihme/ragite/compare/ragite/v1.1.10...ragite/v2.0.0) - 2026-12-27
 
 The five crates share one version and one release, linked to the `ragite` crate. This release contains the changes recorded under 2.0.0-rc.1 and 2.0.0-rc.2.

@@ -1,6 +1,6 @@
 # Test specification
 
-Status: version 2 draft. Cases for active requirements are the current set; Cases carry stable IDs (`TC-n`). Tests cite these IDs, in the test name or a comment. A test may cite more than one case. New cases get the next free number. Removed numbers are not reused.
+Status: RAGite 2.0.0. Cases carry stable IDs (`TC-n`). Tests cite these IDs, in the test name or a comment. A test may cite more than one case. New cases get the next free number. Removed numbers are not reused.
 
 Each case checks the requirement in its heading. Headings follow [SPEC.md](SPEC.md). Terms are in [GLOSSARY.md](GLOSSARY.md). This file does not add requirements. The case IDs are TC-1 through TC-330.
 
@@ -458,7 +458,7 @@ Unless a case says otherwise:
 
 ## REQ-101
 
-- **TC-278** On the table from TC-272, `LIMIT 1` returns one fused row, and that row's Score equals its Score in the same `MATCH` with no `LIMIT`. `LIMIT 1 OFFSET 1` returns the next fused row with that row's unlimited Score. `ORDER BY source` returns the same Documents as the `MATCH` without `ORDER BY`.
+- **TC-278** A Table holds `D` Documents whose text is the query and whose Source is `other`, and one Document whose text is that query followed by more words in the same paragraph and whose Source is `keep`. Each Document is one Chunk. `LIMIT 1` returns one fused row, and that row's Score equals its Score in the same `MATCH` with no `LIMIT`. `LIMIT 1 OFFSET 1` returns the next fused row with that row's unlimited Score. `ORDER BY source` returns the same Documents as the `MATCH` without `ORDER BY`.
 
 ## Documentation and setup
 

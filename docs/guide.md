@@ -191,7 +191,7 @@ A join key on a column of this table is the same kind of constraint (REQ-135). `
 
 These do not select rows before the search. Each one only sees the fused candidates, so a real match outside the top 50 can be missing:
 
-- `score` is filled in by the fusion. It is a rank, not a distance. `WHERE score > 0.02` compares that rank and can drop a one-list row (rank 1 on one list is about 0.0164). It cannot reach a chunk the rankings left out, whether that chunk was past the top 50 or farther than the fixed distance (REQ-132).
+- `score` is filled in by the fusion. It is a rank, not a distance. `WHERE score > 0.02` compares that rank and can drop a one-list row (rank 1 on one list is about 0.0164). It cannot reach a chunk the rankings left out, whether that chunk was past the top 50 or farther than the table's model-descriptor cosine cutoff (REQ-132).
 - `LIMIT` and `OFFSET` take a window of the fused rows, and `ORDER BY` reorders them. They do not change who was ranked or what the scores are (REQ-101).
 - A condition that mentions **only the other table** never reaches RAGite. `JOIN pages ON pages.lang = 'en'` attaches your columns to chunks the search already returned. [Linking results](#4-linking-results-to-your-own-data) shows both kinds of join.
 - `LIKE`, `!=`, `<`, `>`, and `BETWEEN` do not name the rows to keep, so they also run only on the fused rows (REQ-135). `source = 'wikipedia'` finds a document outside the global top 50. `source LIKE 'wiki%'` does not. An `OR` of equalities, such as `source = 'a' OR source = 'b'`, is included when SQLite turns it into `IN` or runs one search per value.

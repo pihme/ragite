@@ -1,12 +1,12 @@
 ---
 type: Fact
 title: CI jobs required before ready-for-qa
-description: "A normal pull request is ready for QA only after test, fresh-checkout, both parity legs, coverage, release-profile, and release-inputs succeed."
+description: "A normal pull request is ready for QA only after test, fresh-checkout, parity-windows, coverage, release-profile, and release-inputs succeed."
 generated: { by: agent/cli, at: "2026-12-27T13:39:18Z" }
 status: stable
 ---
 
-Those job ids are test, fresh-checkout, parity-platform, coverage, release-profile, and release-inputs. parity-platform's display names are parity (macos-latest) and parity (windows-latest). Both legs count.
+Those job ids are test, fresh-checkout, parity-windows, coverage, release-profile, and release-inputs. Normal pull requests run parity-windows in .github/workflows/ci.yml; its display name is parity (windows-latest). macOS parity is a separate manual workflow, .github/workflows/parity-macos.yml.
 
 release-pr-check, release-plz-pr, and release-plz-release are skipped on a normal pull request.
 

@@ -67,7 +67,7 @@ pub use crate::search::{
     CandidateFilter, CandidateSql, ChunkHit, DocumentHit, FUSION_DEPTH, FusedChunk, QueryEmbedding,
     Restriction, SearchRequest, SqlParam, best_document_scores, chunk_doc_ids, fts_ids, id_list,
     order_fused_chunks, reciprocal_rank_fusion, search_chunks, search_chunks_with_embedder,
-    search_documents, vector_ids,
+    search_documents, search_documents_with_embedder, vector_ids,
 };
 pub use crate::store::{
     ChunkInput, Document, delete_document, heading_path_json, insert_document, replace_document,

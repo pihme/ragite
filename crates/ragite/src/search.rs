@@ -281,6 +281,10 @@ pub fn search_chunks_with_embedder(
 
 /// Search a Table at the Document level, grouping Chunk hits by `doc_id`.
 ///
+/// The query embedding is supplied by the caller in `query_embedding`
+/// (REQ-137). Use [`search_documents_with_embedder`] to let a built-in or
+/// host-supplied embedder compute the query embedding from `query_text`.
+///
 /// Each Document appears once with the Score of its best Chunk and up to three
 /// best passages ordered by Score. Documents are ordered by Score, then
 /// `doc_id`, then the best Chunk id; `limit` counts Documents (REQ-119,
@@ -290,7 +294,36 @@ pub fn search_documents(
     table: &Table,
     request: &SearchRequest<'_>,
 ) -> Result<Vec<DocumentHit>, Error> {
-    let hits = search_all_chunks(conn, table, None, request)?;
+    Ok(group_document_hits(
+        search_all_chunks(conn, table, None, request)?,
+        request.limit,
+    ))
+}
+
+/// Search a Table at the Document level using an [`Embedder`] for query text.
+///
+/// When `query_embedding` is present, it is used as given and the embedder is
+/// not called (REQ-131, REQ-137). Otherwise, `query_text` is embedded with
+/// [`Role::Query`] when the embedder's descriptor matches the Table's model id
+/// and dimension. The vector ranking always uses the cutoff recorded in the
+/// Table's descriptor (REQ-115, REQ-132). Hits are grouped as in
+/// [`search_documents`]: one hit per Document, the best Chunk score, and up to
+/// three best passages. `limit` counts Documents. Candidate filters and
+/// full-text options are the same [`SearchRequest`] fields.
+pub fn search_documents_with_embedder(
+    conn: &Connection,
+    table: &Table,
+    embedder: &dyn Embedder,
+    request: &SearchRequest<'_>,
+) -> Result<Vec<DocumentHit>, Error> {
+    Ok(group_document_hits(
+        search_all_chunks(conn, table, Some(embedder), request)?,
+        request.limit,
+    ))
+}
+
+/// One hit per Document: the best Chunk score and up to three best passages.
+fn group_document_hits(hits: Vec<ChunkHit>, limit: Option<usize>) -> Vec<DocumentHit> {
     let mut groups: HashMap<i64, Vec<ChunkHit>> = HashMap::new();
     for hit in hits {
         let passages = groups.entry(hit.doc_id).or_default();
@@ -322,10 +355,10 @@ pub fn search_documents(
             .then(left.doc_id.cmp(&right.doc_id))
             .then(left.chunk_id.cmp(&right.chunk_id))
     });
-    if let Some(limit) = request.limit {
+    if let Some(limit) = limit {
         documents.truncate(limit);
     }
-    Ok(documents)
+    documents
 }
 
 fn search_all_chunks(

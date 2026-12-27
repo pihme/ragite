@@ -1,12 +1,14 @@
 # Model benchmark
 
+The benchmark measures the **SQLite loadable extension**: every parity, quality and cost step loads a built `libragite.so` into SQLite and drives it through SQL. It does not measure the Rust library directly; both share the same engine, chunkers and built-in model, so the model comparison carries over, but host-specific costs of the Rust library are not part of these numbers.
+
 The built-in Model is `potion-multilingual-128M`. The REQ-130 migration removed the "link an arbitrary model at build time" path, so the benchmark now measures only the built-in model; `build_model.sh` builds it with `--features potion-multilingual-128M` and the weights are fetched and SHA-256-verified by `crates/ragite-models/build.rs`. The candidate table in SPEC.md section 8.1 records the set that was considered (REQ-92).
 
 ## 1. Preround (no compute)
 
 `bench/preround/fetch_mteb.py` reads published scores from the data behind the MTEB leaderboard and writes [`preround/mteb_scores.md`](preround/mteb_scores.md) with source commit and date. Leaderboard scores are full-precision PyTorch runs, so they only pre-select; the finalists are measured again through RAGite.
 
-Proposed finalists (maintainer decides): bge-small-en-v1.5, e5-small-v2, nomic-embed-text-v1.5, multilingual-e5-small, plus potion-base-8M as the speed baseline. The built-in Model is now potion-multilingual-128M (see SPEC.md); the earlier potion-retrieval-32M default was removed.
+The preround belonged to the original model selection. That selection is finished: the built-in Model is potion-multilingual-128M (see SPEC.md), and the earlier potion-retrieval-32M default and the other measured candidates were removed. The stored results of that selection are a historical pre-2.0 snapshot (see [RESULTS.md](RESULTS.md)).
 
 ## 2. Parity per finalist
 

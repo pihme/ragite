@@ -1,5 +1,9 @@
 # Benchmark results
 
+> **Historical pre-2.0 snapshot.** These numbers come from commit `e3ddacbf` (October 2026), before RAGite 2.0. They were measured with the SQLite loadable extension of that time, when `MATCH` searched the whole query as one exact phrase (the historical REQ-75 rule, see [README.md](README.md#why-those-hybrid-numbers-are-close-to-vector-only)), on English-only MTEB datasets (SciFact, NFCorpus, FiQA2018). Three of the four models in the table, `potion-retrieval-32M`, `potion-base-32M` and `potion-base-8M`, have since been removed. `potion-multilingual-128M` is not marked as Pareto here because, on these English-only datasets, other models scored higher.
+>
+> **Why 2.0.0 uses `potion-multilingual-128M`.** RAGite 2.0.0 ships `potion-multilingual-128M` as its built-in model because it covers 101 languages, including English, German, Spanish and Portuguese (REQ-114). The choice was not an optimization for English-only MTEB scores, so this table does not rank the 2.0.0 model against its alternatives for that goal. No 2.0.0 benchmark run has been recorded here; do not read these rows as 2.0.0 results. `pareto.py` rewrites this file from `bench/results`, so keep this note when regenerating it.
+
 Commits: e3ddacbf9b4bc7f2e4a4f2ea7e90114fb7039300
 
 Datasets:

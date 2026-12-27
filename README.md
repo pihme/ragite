@@ -131,7 +131,7 @@ Out of scope: parsing source formats (PDF, Office, ...), answer generation and e
 - SQLite allows one write transaction at a time. A write that cannot get the lock fails (the extension reports `SQLITE_BUSY`, the Rust library `Error::Busy`) and commits nothing; the host retries.
 - Embeddings are computed on the CPU with static embedding models; there is no GPU path.
 
-The chunker presets, the scoring algorithm and the other presets of the built-in pipeline are fixed. You cannot change how text is cut, how scores are combined, or similar choices from SQL or from the Rust API. A build behaves the same way for every caller. If you want different presets, fork the repository and change the requirements.
+The chunker presets, the scoring algorithm and the other presets of the built-in pipeline are fixed. The SQLite extension offers no SQL setting to change how text is cut, how scores are combined, or similar choices. The Rust library cannot change the built-in presets either, but a Rust host can add or replace a chunker with `Context::register_chunker`, or pass pre-cut chunks. Apart from that, a build behaves the same way for every caller. If you want different presets, fork the repository and change the requirements.
 
 Where those presets live in the code, and how to add a document type, write or change a chunker, or change the fusion: [docs/tinkering.md](docs/tinkering.md).
 

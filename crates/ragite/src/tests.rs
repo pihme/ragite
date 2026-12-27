@@ -1435,6 +1435,131 @@ fn tc_326_candidate_filter_handles_all_parameter_types_and_errors() {
 }
 
 #[test]
+fn tc_326_candidate_filter_rejects_engine_parameter_names() {
+    let db = TestDb::open();
+    let conn = db.conn();
+    let table = create_table(&conn, "docs", &descriptor()).unwrap();
+    for (source, text, embedding) in [
+        ("keep", "apple", [1.0f32, 0.0]),
+        ("drop", "apple", [1.0, 0.0]),
+        ("other", "banana", [0.0, 1.0]),
+    ] {
+        insert_document(
+            &conn,
+            &table,
+            &doc(source, text),
+            &[chunk(text, 0, text.len(), &embedding)],
+        )
+        .unwrap();
+    }
+    db.exec("CREATE TABLE items(doc_id INTEGER PRIMARY KEY, source TEXT NOT NULL)");
+    db.exec("INSERT INTO items(doc_id, source) VALUES (1, 'keep'), (2, 'drop'), (3, 'other')");
+
+    let embedding = query("test-model@rev1", vec![1.0, 0.0]);
+    let params = [SqlParam::Text("keep")];
+    let run = |filter: &CandidateFilter<'_>| {
+        let request = SearchRequest {
+            query_text: Some("apple"),
+            query_embedding: Some(&embedding),
+            limit: None,
+            candidate_filter: Some(filter),
+        };
+        search_chunks(&conn, &table, &request)
+    };
+    let reserved = |sql: &str| {
+        let filter = CandidateFilter::query(sql, &params);
+        match run(&filter) {
+            Err(Error::Sql(message)) => message,
+            other => panic!("expected a reserved-parameter error for {sql}, got {other:?}"),
+        }
+    };
+
+    let hits = run(&CandidateFilter::query(
+        "SELECT doc_id FROM items WHERE source = ?1",
+        &params,
+    ))
+    .unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].doc_id, 1);
+    assert_eq!(hits[0].source, "keep");
+    assert_eq!(hits[0].score, 2.0 / 61.0);
+
+    let message = reserved("SELECT doc_id FROM items WHERE source = :ragite_embedding");
+    assert!(message.contains(":ragite_embedding"), "{message}");
+    let message = reserved("SELECT doc_id FROM items WHERE source = :ragite_depth");
+    assert!(message.contains(":ragite_depth"), "{message}");
+    let message = reserved("SELECT doc_id FROM items WHERE source = :ragite_fts");
+    assert!(message.contains(":ragite_fts"), "{message}");
+
+    // The name is only reserved as a parameter token. A string or a comment
+    // that mentions it is still the caller's SQL.
+    let hits = run(&CandidateFilter::query(
+        "SELECT doc_id FROM items WHERE source = ?1 \
+         AND ':ragite_embedding' = ':ragite_embedding' /* :ragite_depth :ragite_fts */",
+        &params,
+    ))
+    .unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].doc_id, 1);
+    assert_eq!(hits[0].score, 2.0 / 61.0);
+
+    // `@name` is a different parameter from `:name`.
+    let hits = run(&CandidateFilter::query(
+        "SELECT doc_id FROM items WHERE source = @ragite_embedding",
+        &params,
+    ))
+    .unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].doc_id, 1);
+    assert_eq!(hits[0].score, 2.0 / 61.0);
+
+    let filter = CandidateFilter::predicate(
+        "doc_id IN (SELECT doc_id FROM items WHERE source = :ragite_embedding)",
+        &params,
+    );
+    let message = match run(&filter) {
+        Err(Error::Sql(message)) => message,
+        other => panic!("expected a reserved-parameter error, got {other:?}"),
+    };
+    assert!(message.contains(":ragite_embedding"), "{message}");
+
+    // Vector-only search does not bind `:ragite_fts`, so that name still filters.
+    let hits = search_chunks(
+        &conn,
+        &table,
+        &SearchRequest {
+            query_text: None,
+            query_embedding: Some(&embedding),
+            limit: None,
+            candidate_filter: Some(&CandidateFilter::query(
+                "SELECT doc_id FROM items WHERE source = :ragite_fts",
+                &params,
+            )),
+        },
+    )
+    .unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].doc_id, 1);
+    assert_eq!(hits[0].score, 1.0 / 61.0);
+
+    let chunk_rows = table.qualified(&table.chunk_rows_table());
+    let restriction = Restriction {
+        sql: format!("SELECT chunk_id FROM {chunk_rows} WHERE doc_id = :ragite_depth"),
+        params: &[],
+    };
+    let message = match vector_ids(&conn, &table, &[1.0, 0.0], FUSION_DEPTH, Some(&restriction)) {
+        Err(Error::Sql(message)) => message,
+        other => panic!("expected a reserved-parameter error, got {other:?}"),
+    };
+    assert!(message.contains(":ragite_depth"), "{message}");
+    let message = match fts_ids(&conn, &table, "apple", FUSION_DEPTH, Some(&restriction)) {
+        Err(Error::Sql(message)) => message,
+        other => panic!("expected a reserved-parameter error, got {other:?}"),
+    };
+    assert!(message.contains(":ragite_depth"), "{message}");
+}
+
+#[test]
 fn tc_324_drop_table_removes_metadata_and_storage() {
     let db = TestDb::open();
     let conn = db.conn();

@@ -312,8 +312,7 @@ jobs:
   # this job runs as before. If tagging fails, this job is skipped.
   release-plz-pr:
     needs: [test, release-profile, release-inputs, release-plz-release]
-    # Paused for the 2.0.0 release candidate, which the owner cuts by hand. Revert this change to resume.
-    if: false && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository_owner == 'pihme'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository_owner == 'pihme'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -348,8 +347,7 @@ jobs:
   # Tag and publish the GitHub Release only when that pull request merges.
   release-plz-release:
     needs: [test, release-profile, fresh-checkout, parity-windows, release-inputs]
-    # Paused for the 2.0.0 release candidate, which the owner cuts by hand. Revert this change to resume.
-    if: false && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository_owner == 'pihme'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository_owner == 'pihme'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:

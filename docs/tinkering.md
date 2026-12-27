@@ -39,7 +39,7 @@ Chunking lives in `ragite-chunking` and never links SQLite (REQ-125). Storage, s
 
 ## 1. Add a new document type
 
-A document type is the `format` value on `INSERT`/`UPDATE` (a media type). It decides which chunker cuts the text. Today exactly four are accepted: `text/plain`, `text/markdown`, `text/html`, and `application/vnd.docling.document+json`.
+A document type is the `format` value on `INSERT`/`UPDATE` (a media type). It decides which chunker cuts the text. The SQLite extension accepts exactly four: `text/plain`, `text/markdown`, `text/html`, and `application/vnd.docling.document+json`. A Rust host can register its own chunker for a new media type with `Context::register_chunker` (REQ-127; see the [Rust library guide](rust-library.md#chunking)).
 
 **Spec first.** REQ-127 lists exactly those four built-in formats. A fifth type needs a decision and a spec change. Update REQ-127, add a section `5.6` that states the cut rules for the type (what a unit is, what `start`/`end` count, what the heading path is, what order Chunks come in), and extend REQ-95 if the type gets a fuzz target. Parsing binary source formats such as PDF or Office is out of scope (REQ-8). Convert those outside RAGite, for example with Docling, and insert the result.
 
@@ -143,6 +143,8 @@ Things to know before you change anything:
 
 ### How a `MATCH` runs today
 
+This section describes the SQLite extension. The Rust library uses the same fusion in `ragite::search` and narrows candidates through `CandidateFilter` instead of SQL predicates (see the [Rust library guide](rust-library.md#candidate-filters)).
+
 `best_index` turns a usable `MATCH` constraint into the search plan (`IDX_MATCH`) and asks `search::plan` which equalities to consume. `filter` passes the query, that plan, and the surface to `search::rows`, which does the following:
 
 1. Returns no rows for an empty query, without running the Model (REQ-43).
@@ -196,7 +198,7 @@ Everything SQL can do on top of the returned rows:
 
   This re-orders only the fused rows. It cannot bring back a Chunk that fell outside the depth or past the table's model-descriptor cosine cutoff. A `=` or `IN` on a RAGite column is applied earlier, so those candidates are chosen inside that set.
 - **Shape the input.** Splitting documents differently before `INSERT`, or choosing `text/markdown` over `text/plain` so headings become their own Chunks, changes what each Chunk contains, and so what each ranking sees.
-- **Use your own vectors next to RAGite.** `ragite_embed(table, text, role)` and `ragite_embed_model(id, text, role)` return the same vectors RAGite stores (REQ-17, REQ-69), so an application can keep its own vector table and combine it with `MATCH` results in SQL. RAGite's own shadow tables (`<name>_vec`, `<name>_fts`, `<name>_chunk_rows`) are internal: their shape is not a public interface, and writing to them breaks the consistency between them.
+- **Use your own vectors next to RAGite.** `ragite_embed(table, text, role)` and `ragite_embed_model(id, text, role)` return the same vectors RAGite stores (REQ-17, REQ-69), so an application can keep its own vector table and combine it with `MATCH` results in SQL. RAGite's own shadow tables (`<name>_vec`, `<name>_fts`, `<name>_chunk_rows`) are internal to the extension: for the extension, their shape is not a public interface, and writing to them breaks the consistency between them.
 
 ### Changing the fusion in code
 

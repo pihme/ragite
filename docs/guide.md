@@ -341,7 +341,7 @@ SELECT ragite_table_model('pinned') AS model;
 
 ### Opening a database with a different build
 
-If a database was indexed with a model that the loaded extension does not contain (for example a table from RAGite 0.2, which used potion-base-8M with 256 dimensions), `SELECT` of the stored columns still works, but `MATCH`, `INSERT`, an `UPDATE` of `text` or `format`, and `ragite_embed` on that table fail. `ragite_table_model('<name>')` tells you which model a table needs.
+If a database was indexed with a model that the loaded extension does not contain (for example a table created by a build with a different built-in model), `SELECT` of the stored columns still works, but `MATCH`, `INSERT`, an `UPDATE` of `text` or `format`, and `ragite_embed` on that table fail. `ragite_table_model('<name>')` tells you which model a table needs.
 
 ### Upgrading from RAGite 1.1
 

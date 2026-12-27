@@ -2,7 +2,7 @@
 //!
 //! The vector ranking (sqlite-vec, cosine distance) and the full-text ranking
 //! (FTS5, `unicode61`) are fused with Reciprocal Rank Fusion, k = 60, equal
-//! weights (REQ-15, REQ-132). Each ranking is cut at the fusion depth before
+//! weights (REQ-132). Each ranking is cut at the fusion depth before
 //! fusion. Chunk hits are ordered by score, then `doc_id`, then `chunk_id`;
 //! grouped document hits carry one hit per Document, the best Chunk score and
 //! up to three best passages (REQ-119, REQ-144).

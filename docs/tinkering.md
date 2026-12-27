@@ -135,8 +135,8 @@ Find the rule you want to change in SPEC section 5 (5.2 plain, 5.3 Markdown, 5.4
 Things to know before you change anything:
 
 - **Most of these rules are marked *Do not reopen*.** Upstream, a change starts with an issue and a spec change. In a fork, edit the REQ text together with the code.
-- **`CHUNK_LIMIT` and `OVERLAP` are not only in code.** SPEC section 8.1, the literal numbers in REQ-95, the README *Status* paragraph, and `fuzz/README.md` all state 512 and 64. TESTSPEC uses `L` and `N`, and the Rust tests read the constants, so those follow. REQ-33 says the values are chosen by the benchmark. Bring numbers (see [Measure the effect](#measure-the-effect)).
-- **Existing tables are not re-chunked.** Chunks are cut only on `INSERT` and on an `UPDATE` that changes `text` or `format` (`update_document`). A build with a new chunker leaves old Chunks as they are, so one table can end up mixing old and new cuts. Users re-index by copying the rows into a new table, as REQ-25 describes for a Model change. A chunker change that makes users re-index is a breaking change: mark the commit with `!` and a `BREAKING CHANGE:` footer.
+- **`CHUNK_LIMIT` and `OVERLAP` are not only in code.** SPEC section 8.1, the literal numbers in REQ-95, the README *Status* paragraph, and `fuzz/README.md` all state 512 and 64. TESTSPEC uses `L` and `N`, and the Rust tests read the constants, so those follow. REQ-128 says the values are fixed for every caller. Bring numbers (see [Measure the effect](#measure-the-effect)).
+- **Existing tables are not re-chunked.** Chunks are cut only on `INSERT` and on an `UPDATE` that changes `text` or `format` (`update_document`). A build with a new chunker leaves old Chunks as they are, so one table can end up mixing old and new cuts. Users re-index by copying the rows into a new table, as REQ-130 describes for a Model change. A chunker change that makes users re-index is a breaking change: mark the commit with `!` and a `BREAKING CHANGE:` footer.
 - **Which tests break.** The unit tests in the module you change, the matching integration file in `crates/ragite-sqlite/tests/` (`plain.rs`, `markdown.rs`, `html.rs`, `docling.rs`), the invariants in `invariants.rs` if the rule they encode changes, and TC-250 if a seed in `fuzz/corpus/` no longer satisfies them. Update the TESTSPEC case text to the new rule and keep its number. A removed case keeps its number reserved.
 
 ## 4. Influence search results and the fusion
@@ -146,7 +146,7 @@ Things to know before you change anything:
 `best_index` turns a usable `MATCH` constraint into the search plan (`IDX_MATCH`) and asks `search::plan` which equalities to consume. `filter` passes the query, that plan, and the surface to `search::rows`, which does the following:
 
 1. Returns no rows for an empty query, without running the Model (REQ-43).
-2. Embeds the query with `Role::Query`, so the query prefix is added (REQ-45).
+2. Embeds the query with `Role::Query`, so the query prefix is added (REQ-131).
 3. `vector_ids`: a sqlite-vec KNN on `<name>_vec` with `k = FUSION_DEPTH`, ordered by cosine distance. Neighbors farther than the table's model-descriptor cosine cutoff, and neighbors whose distance is NULL, are dropped. The kept Chunks stay closest first.
 4. `fts_ids`: `unicode61::tokens` splits the query with the default FTS5 `unicode61` rules (categories `L*`, `N*`, and `Co`, plus category code 0, the table default that covers CJK ideographs in this Unicode 6.1 table; Unicode 6.1 case fold; `remove_diacritics=1`). The tables live in `crates/ragite-chunking/src/unicode61.rs`. No temporary table is created, so a connection that cannot write can still load the extension and run `MATCH` (REQ-105). `fts_and` quotes each token and joins them with `AND` (REQ-75). No tokens means no full-text rows and no error. FTS5 then runs that query on `<name>_fts`, ordered by `bm25()`, `LIMIT FUSION_DEPTH`.
 5. `reciprocal_rank_fusion(&vector, &full_text)`: each list adds `1/(RRF_K + rank)` with rank starting at 1, and a Chunk on both lists sums its two terms.
@@ -158,24 +158,24 @@ None of these can be set from SQL or at `CREATE VIRTUAL TABLE`. Each one is a co
 
 | Knob | Value | Where | Spec |
 | --- | --- | --- | --- |
-| RRF constant k | 60 | `const RRF_K` in `crates/ragite/src/search.rs` (private) | REQ-15, REQ-66, REQ-80 |
-| Weights of the two lists | equal, implicitly | `add_ranks` is called with the same formula for both lists, and there is no weight parameter | REQ-15, REQ-66 |
-| Candidate depth per list | 50 | `FUSION_DEPTH` in `crates/ragite/src/search.rs`, used for both lists and as `estimatedRows` on the extension's MATCH plan | REQ-15, REQ-38, section 8.1 |
+| RRF constant k | 60 | `const RRF_K` in `crates/ragite/src/search.rs` (private) | REQ-132, REQ-80 |
+| Weights of the two lists | equal, implicitly | `add_ranks` is called with the same formula for both lists, and there is no weight parameter | REQ-132 |
+| Candidate depth per list | 50 | `FUSION_DEPTH` in `crates/ragite/src/search.rs`, used for both lists and as `estimatedRows` on the extension's MATCH plan | REQ-132, REQ-38, section 8.1 |
 | Document score | best Chunk (max) | `best_document_scores` | section 4.5 intro, REQ-80 |
 | Tie order | `doc_id`, then Chunk id | `order_fused_chunks`, `best_document_scores` | REQ-41 |
-| Vector metric | cosine | `distance_metric=cosine` in `create_table_in` (`crates/ragite/src/table.rs`) | REQ-66 |
+| Vector metric | cosine | `distance_metric=cosine` in `create_table_in` (`crates/ragite/src/table.rs`) | REQ-132 |
 | Maximum cosine distance | the table's model-descriptor cosine cutoff | the descriptor's `cosine_cutoff`, applied in `vector_ids` after the KNN | REQ-132 |
 | FTS query | AND of quoted `unicode61` tokens, no operators | `fts_and` | REQ-75 |
 | FTS tokenizer | `unicode61`, no stemming | `tokenize = 'unicode61'` in `create_table_in` (`crates/ragite/src/table.rs`) | REQ-28 |
 | BM25 column weights | FTS5 defaults (one column) | `bm25({name})` in `fts_ids` | none |
 | Query/passage prefixes | empty for the built-in Model | the model's own prefixes in `ragite-models` | REQ-131 |
-| Score cutoff | none | a comparison on `score` is not a cutoff; the floor is the cosine distance above, applied before fusion | section 4.5 intro, REQ-66 |
+| Score cutoff | none | a comparison on `score` is not a cutoff; the floor is the cosine distance above, applied before fusion | section 4.5 intro, REQ-132 |
 | Reranking | none | not implemented | section 3 |
 
 Points that tend to surprise people:
 
 - **Vector neighbors past a fixed distance are left out.** `vector_ids` asks sqlite-vec for the `FUSION_DEPTH` nearest Chunks, then drops a neighbor whose cosine distance is NULL or greater than the table's model-descriptor cosine cutoff. The Chunks that stay are ranked from 1, closest first. The full-text list is not shortened, so a full-text hit can still be the only reason a row comes back. When both lists are empty, `MATCH` returns no rows. `score` is still a rank among the rows that remain. There is no score cutoff. `tc_27_same_scores_and_fixed_depth` checks that two searches return the same Scores and that the caller has no `k` argument.
-- **`=` and `IN` select Chunks before the depth cut (REQ-99).** `search::plan` consumes those constraints with `MATCH` and records the columns in `idxStr`. `chunk_id_restriction` turns them into Chunk ids. `vector_ids` passes that set into the KNN as `rowid IN`, and `fts_ids` applies it before `LIMIT`. A `rowid` equality keeps the search plan. A join key on a RAGite column is one of those constraints, and the constrained plan costs less than `MATCH` alone so an inner join uses it (REQ-102). `score` (REQ-100), `LIMIT`, `OFFSET`, and `ORDER BY` (REQ-101), a predicate that names only another table (REQ-102), and `LIKE` and the inequalities (REQ-103) stay on the fused rows. The caller-facing account is in the user guide, section 3, "Narrowing a search". `tests/search.rs` checks this as TC-272 through TC-282.
+- **`=` and `IN` select Chunks before the depth cut (REQ-135).** `search::plan` consumes those constraints with `MATCH` and records the columns in `idxStr`. `chunk_id_restriction` turns them into Chunk ids. `vector_ids` passes that set into the KNN as `rowid IN`, and `fts_ids` applies it before `LIMIT`. A `rowid` equality keeps the search plan. A join key on a RAGite column is one of those constraints, and the constrained plan costs less than `MATCH` alone so an inner join uses it (REQ-135). `score` (REQ-132), `LIMIT`, `OFFSET`, and `ORDER BY` (REQ-101), a predicate that names only another table (REQ-135), and `LIKE` and the inequalities (REQ-135) stay on the fused rows. The caller-facing account is in the user guide, section 3, "Narrowing a search". `tests/search.rs` checks this as TC-272 through TC-282.
 - **Changing the storage creation in `create_table_in` affects only new tables.** The tokenizer and the distance metric are fixed into each table when it is created. Existing databases keep what they were created with.
 - **Changing `RRF_K` changes every expected Score in the tests.** `search.rs` unit tests and `tests/search.rs` assert literal values such as `2.0 / 61.0`.
 
@@ -200,7 +200,7 @@ Everything SQL can do on top of the returned rows:
 
 ### Changing the fusion in code
 
-- **k or weights:** change `RRF_K` and `add_ranks` in `crates/ragite/src/search.rs`. For weights, a natural shape is `reciprocal_rank_fusion(vector, full_text)` calling a weighted `add_ranks(scores, ids, weight)`. Keep the function free of SQLite. Update REQ-15, REQ-66, REQ-80, TC-26, TC-223, and TC-224, and the literal Scores in `search.rs` and `tests/search.rs`.
+- **k or weights:** change `RRF_K` and `add_ranks` in `crates/ragite/src/search.rs`. For weights, a natural shape is `reciprocal_rank_fusion(vector, full_text)` calling a weighted `add_ranks(scores, ids, weight)`. Keep the function free of SQLite. Update REQ-132, REQ-80, TC-26, TC-223, and TC-224, and the literal Scores in `search.rs` and `tests/search.rs`.
 - **Depth:** change `FUSION_DEPTH` in `crates/ragite/src/search.rs`. Update section 8.1 and the README *Status* paragraph. TC-32 reads `D` from section 8.1.
 - **Distance:** change the model descriptor's cosine cutoff, or the cutoff recorded in `<name>_meta` at table creation. Update the section 8.1 note, the README *Status* paragraph, and the user guide. The cutoff is per model descriptor, not a single constant.
 - **Document score** (for example a sum instead of the best Chunk): `best_document_scores`, plus the section 4.5 intro, REQ-80, TC-29, TC-224, and TC-256.

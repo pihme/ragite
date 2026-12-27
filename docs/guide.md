@@ -177,7 +177,7 @@ k, the weights, the candidate depth, and the cutoff are fixed in the code and re
 
 ### Narrowing a search
 
-`=` and `IN` on this table's own columns select the rows **before** the 50 candidates are chosen (REQ-99). Name the manual and the search stays inside it, including when other documents would otherwise fill those 50 slots:
+`=` and `IN` on this table's own columns select the rows **before** the 50 candidates are chosen (REQ-135). Name the manual and the search stays inside it, including when other documents would otherwise fill those 50 slots:
 
 ```sql
 SELECT source FROM docs
@@ -187,14 +187,14 @@ WHERE docs MATCH 'How do I upgrade?' AND source = 'manual.md';
 
 On `docs` those columns are `doc_id`, `text`, `source`, `format`, `hash`, and `rowid`. On `docs_chunks` they are `chunk`, `doc_id`, `source`, `start`, `end`, `heading_path`, `meta_json`, and `rowid`. Several of them together all apply: `source = 'manual.md' AND format = 'text/markdown'` searches that subset and nothing else. The score is the rank **inside the subset**, so the same chunk can score differently when the query has no such filter.
 
-A join key on a column of this table is the same kind of constraint (REQ-102). `JOIN pages ON pages.path = docs.source` searches inside each path, once per row of `pages`, so a document outside the global top 50 comes back when `pages` names its source. An inner join, a `CROSS JOIN`, and a `LEFT JOIN` with `pages` on the left all do this.
+A join key on a column of this table is the same kind of constraint (REQ-135). `JOIN pages ON pages.path = docs.source` searches inside each path, once per row of `pages`, so a document outside the global top 50 comes back when `pages` names its source. An inner join, a `CROSS JOIN`, and a `LEFT JOIN` with `pages` on the left all do this.
 
 These do not select rows before the search. Each one only sees the fused candidates, so a real match outside the top 50 can be missing:
 
-- `score` is filled in by the fusion. It is a rank, not a distance. `WHERE score > 0.02` compares that rank and can drop a one-list row (rank 1 on one list is about 0.0164). It cannot reach a chunk the rankings left out, whether that chunk was past the top 50 or farther than the fixed distance (REQ-100).
+- `score` is filled in by the fusion. It is a rank, not a distance. `WHERE score > 0.02` compares that rank and can drop a one-list row (rank 1 on one list is about 0.0164). It cannot reach a chunk the rankings left out, whether that chunk was past the top 50 or farther than the fixed distance (REQ-132).
 - `LIMIT` and `OFFSET` take a window of the fused rows, and `ORDER BY` reorders them. They do not change who was ranked or what the scores are (REQ-101).
 - A condition that mentions **only the other table** never reaches RAGite. `JOIN pages ON pages.lang = 'en'` attaches your columns to chunks the search already returned. [Linking results](#4-linking-results-to-your-own-data) shows both kinds of join.
-- `LIKE`, `!=`, `<`, `>`, and `BETWEEN` do not name the rows to keep, so they also run only on the fused rows (REQ-103). `source = 'wikipedia'` finds a document outside the global top 50. `source LIKE 'wiki%'` does not. An `OR` of equalities, such as `source = 'a' OR source = 'b'`, is included when SQLite turns it into `IN` or runs one search per value.
+- `LIKE`, `!=`, `<`, `>`, and `BETWEEN` do not name the rows to keep, so they also run only on the fused rows (REQ-135). `source = 'wikipedia'` finds a document outside the global top 50. `source LIKE 'wiki%'` does not. An `OR` of equalities, such as `source = 'a' OR source = 'b'`, is included when SQLite turns it into `IN` or runs one search per value.
 
 ### What the full-text side matches
 

@@ -165,7 +165,7 @@ None of these can be set from SQL or at `CREATE VIRTUAL TABLE`. Each one is a co
 | FTS query | AND of quoted `unicode61` tokens, no operators | `fts_and` | REQ-75 |
 | FTS tokenizer | `unicode61`, no stemming | `tokenize = 'unicode61'` in `create_shadows` | REQ-28 |
 | BM25 column weights | FTS5 defaults (one column) | `bm25({name})` in `fts_ids` | none |
-| Query/passage prefixes | empty for the built-in Model | the model's own prefixes in `ragite-models`; a provider build sets `RAGITE_QUERY_PREFIX`/`RAGITE_PASSAGE_PREFIX` | REQ-45, REQ-23 |
+| Query/passage prefixes | empty for the built-in Model | the model's own prefixes in `ragite-models` | REQ-131 |
 | Score cutoff | none | a comparison on `score` is not a cutoff; the floor is the cosine distance above, applied before fusion | section 4.5 intro, REQ-66 |
 | Reranking | none | not implemented | section 3 |
 
@@ -205,7 +205,7 @@ Everything SQL can do on top of the returned rows:
 
 ### Measure the effect
 
-Search changes are judged on numbers. The benchmark in [bench/README.md](../bench/README.md) runs the hybrid `MATCH` path (`bench/run_quality.py`, mode `hybrid`) on MTEB SciFact, NFCorpus, and FiQA and reports nDCG@10 and Recall@10. Run it on your branch through the manual **Model benchmark** workflow, for example `gh workflow run bench.yml --ref <your-branch> -f model=potion-multilingual-128M`. Compare against `bench/RESULTS.md` and put the numbers in the pull request.
+Search changes are judged on numbers. The benchmark in [bench/README.md](../bench/README.md) runs the hybrid `MATCH` path (`bench/run_quality.py`, mode `hybrid`) on MTEB SciFact, NFCorpus, and FiQA and reports nDCG@10 and Recall@10. Run it on your branch through the manual **Model benchmark** workflow, for example `gh workflow run bench.yml --ref <your-branch>`. Compare against `bench/RESULTS.md` and put the numbers in the pull request.
 
 ## Running the tests
 

@@ -1,0 +1,33 @@
+name: Set up built-in models
+description: >
+  Restore the cached built-in model files so build.rs does not download them
+  again. Sets RAGITE_MODEL_CACHE_DIR for build.rs. The cache key is the hash
+  of crates/ragite-models/build.rs, which pins the model revision and SHA-256s,
+  so the key changes exactly when the model changes. Run after actions/checkout.
+
+outputs:
+  cache-hit:
+    description: Whether the built-in model cache was restored.
+    value: ${{ steps.restore.outputs.cache-hit }}
+
+runs:
+  using: composite
+  steps:
+    - name: Model cache directory
+      id: dir
+      shell: bash
+      run: |
+        dir="$RUNNER_TEMP/ragite-models"
+        mkdir -p "$dir"
+        echo "dir=$dir" >> "$GITHUB_OUTPUT"
+        echo "RAGITE_MODEL_CACHE_DIR=$dir" >> "$GITHUB_ENV"
+
+    - name: Restore built-in model cache
+      id: restore
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.dir.outputs.dir }}
+        key: ragite-models-${{ hashFiles('crates/ragite-models/build.rs') }}
+        # One archive for Linux, macOS, and Windows: the model files are
+        # identical bytes on every runner OS.
+        enableCrossOsArchive: true

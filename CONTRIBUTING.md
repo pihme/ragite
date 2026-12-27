@@ -23,10 +23,10 @@ The tracker is public. Never paste tokens, keys, credentials or real service res
 Requirements:
 
 - **Rust** 1.88 or newer (stable, via [rustup](https://rustup.rs/)); `rust-version` in `Cargo.toml` is the minimum.
-- **Git LFS.** The model weights and tokenizers under `models/` are LFS files. Run `git lfs install` before cloning, or `git lfs pull` afterwards. A build with LFS pointer files instead of the real files stops with a message saying so.
 - **A C compiler** (gcc or clang; MSVC on Windows). SQLite, sqlite-vec, and the tokenizer dependencies are compiled from C/C++ sources, so a C++ compiler is needed too (`build-essential` on Debian/Ubuntu, Xcode command line tools on macOS).
 - **The `sqlite3` shell**, which the integration tests drive (`sqlite3` package on Debian/Ubuntu; Homebrew `sqlite` on macOS).
-- A few GB of free RAM and disk: the debug build embeds the 129 MB Model.
+- **`curl`**, needed only when building with a model feature. The built-in model weights are not in the repository: `build.rs` downloads them from Hugging Face at a pinned revision and verifies their SHA-256 before linking (see `crates/ragite-models/build.rs`). The default build without a model feature is offline.
+- A few GB of free RAM and disk: the debug build embeds the built-in model (potion-multilingual-128M, ~512 MB weights).
 
 ```bash
 make test
@@ -42,7 +42,7 @@ cargo test --workspace
 
 If the extension is not built or a crate is not downloaded, the failing test says which of the two commands is missing. CI runs exactly these three commands on a fresh checkout (job `fresh-checkout`, TC-270).
 
-`make test` runs on Linux. CI also builds the default extension on macOS and Windows and runs the parity test (TC-246) there. The macOS job uses Homebrew SQLite, because the system `sqlite3` cannot load an extension.
+`make test` runs on Linux. CI also builds the default extension on Windows and runs the parity test (TC-246) there. The macOS parity check is a manual workflow (`.github/workflows/parity-macos.yml`) and uses a pinned sqlite.org build, because the system `sqlite3` cannot load an extension.
 
 Python 3, Node.js, and Go must be on `PATH`. The Python test uses the standard-library `sqlite3` module. The Node.js test uses `node:sqlite`. The Go test uses cgo and links the host `libsqlite3` (`libsqlite3.so.0` on Linux). Those tests load the extension built in the tree. They do not use the network and do not install a RAGite package.
 

@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.1](https://github.com/pihme/ragite/compare/ragite-models-v2.0.0...ragite-models-v2.0.1) - 2026-12-27
+
+### Added
+
+- add built-in potion-multilingual-128M model ([#228](https://github.com/pihme/ragite/pull/228))
+- expand crate boundaries and embedding contracts ([#223](https://github.com/pihme/ragite/pull/223))
+
+### Fixed
+
+- *(models)* replace a cached model file without deleting it first ([#257](https://github.com/pihme/ragite/pull/257))
+- *(models)* retry model downloads and use unique temporary files ([#251](https://github.com/pihme/ragite/pull/251))
+
+### Other
+
+- release 2.0.0 and re-enable release-plz ([#262](https://github.com/pihme/ragite/pull/262))
+- release 2.0.0-rc.2 ([#259](https://github.com/pihme/ragite/pull/259))
+- move model files out of Git LFS and fetch at build time ([#240](https://github.com/pihme/ragite/pull/240))
+- release 2.0.0-rc.1 and pause release-plz
+
 ## [2.0.0](https://github.com/pihme/ragite/compare/ragite/v1.1.10...ragite/v2.0.0) - 2026-12-27
 
 The five crates share one version and one release, linked to the `ragite` crate. This release contains the changes recorded under 2.0.0-rc.1 and 2.0.0-rc.2.

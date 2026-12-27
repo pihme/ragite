@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.0-rc.2](https://github.com/pihme/ragite/compare/ragite/v2.0.0-rc.1...ragite/v2.0.0-rc.2) - 2026-12-27
+
+Release candidate for 2.0.0. The five crates share one version and one release, linked to the `ragite` crate.
+
+### Added
+
+- *search* add search_documents_with_embedder ([#255](https://github.com/pihme/ragite/pull/255))
+
+### Fixed
+
+- *storage* drop a 1.1 table so it can be created again ([#258](https://github.com/pihme/ragite/pull/258))
+- *models* replace a cached model file without deleting it first ([#257](https://github.com/pihme/ragite/pull/257))
+- *storage* explain that a 1.1 database must be recreated for 2.0 ([#250](https://github.com/pihme/ragite/pull/250))
+- *search* reject candidate filters that reuse engine parameters ([#253](https://github.com/pihme/ragite/pull/253))
+- *models* retry model downloads and use unique temporary files ([#251](https://github.com/pihme/ragite/pull/251))
+
+### Other
+
+- move model files out of Git LFS and fetch at build time ([#240](https://github.com/pihme/ragite/pull/240))
+- single-source naming, ranking and SQL in the shared engine ([#242](https://github.com/pihme/ragite/pull/242))
+
 ## [2.0.0-rc.1](https://github.com/pihme/ragite/compare/ragite/v1.1.10...ragite/v2.0.0-rc.1) - 2026-12-26
 
 Release candidate for 2.0.0. The five crates share one version and one release, linked to the `ragite` crate.

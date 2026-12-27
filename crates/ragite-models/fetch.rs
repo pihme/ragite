@@ -92,9 +92,11 @@ pub fn remove_temp_file(path: &Path) -> io::Result<()> {
 
 /// Move a verified `tmp` onto `dest` by renaming inside one directory.
 ///
-/// Renaming over an existing file fails on Windows, so a stale destination is
-/// removed first. Several attempts cover two builds installing a verified
-/// file at the same time. On failure the temporary file is removed.
+/// An existing destination is replaced without removing it first, so another
+/// build reading a file that was already verified does not observe `NotFound`.
+/// Unix uses `rename`. Windows uses `MoveFileExW` with
+/// `MOVEFILE_REPLACE_EXISTING` and `MOVEFILE_WRITE_THROUGH`. On failure only
+/// the temporary file is removed.
 pub fn install_verified_temp(tmp: &Path, dest: &Path) -> io::Result<()> {
     if !same_directory(tmp, dest) {
         let _ = remove_temp_file(tmp);
@@ -103,29 +105,54 @@ pub fn install_verified_temp(tmp: &Path, dest: &Path) -> io::Result<()> {
             "temporary file must be renamed inside the cache directory",
         ));
     }
-    let mut last_err = None;
-    for _ in 0..8 {
-        match fs::remove_file(dest) {
-            Ok(()) => {}
-            Err(err) if err.kind() == ErrorKind::NotFound => {}
-            Err(err) => {
-                last_err = Some(err);
-                continue;
-            }
-        }
-        match fs::rename(tmp, dest) {
-            Ok(()) => return Ok(()),
-            Err(err) => {
-                if !tmp.exists() {
-                    return Err(err);
-                }
-                last_err = Some(err);
-            }
-        }
+    if let Err(err) = replace_same_directory(tmp, dest) {
+        let _ = remove_temp_file(tmp);
+        return Err(err);
     }
-    let _ = remove_temp_file(tmp);
-    Err(last_err
-        .unwrap_or_else(|| io::Error::other("could not move the download into the model cache")))
+    Ok(())
+}
+
+/// Replace `dest` with `tmp` in one step. `dest` is not unlinked first.
+#[cfg(not(windows))]
+fn replace_same_directory(tmp: &Path, dest: &Path) -> io::Result<()> {
+    fs::rename(tmp, dest)
+}
+
+#[cfg(windows)]
+const MOVEFILE_REPLACE_EXISTING: u32 = 0x1;
+#[cfg(windows)]
+const MOVEFILE_WRITE_THROUGH: u32 = 0x8;
+
+#[cfg(windows)]
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn MoveFileExW(existing_file: *const u16, new_file: *const u16, flags: u32) -> i32;
+}
+
+/// Replace `dest` with `tmp` in one step. `dest` is not unlinked first.
+///
+/// `MOVEFILE_REPLACE_EXISTING` overwrites an existing file.
+/// `MOVEFILE_WRITE_THROUGH` flushes a copy-and-delete move before returning.
+#[cfg(windows)]
+fn replace_same_directory(tmp: &Path, dest: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+
+    let existing: Vec<u16> = tmp.as_os_str().encode_wide().chain(Some(0)).collect();
+    let new: Vec<u16> = dest.as_os_str().encode_wide().chain(Some(0)).collect();
+    // SAFETY: both buffers are NUL-terminated and live until `MoveFileExW` returns.
+    // The call does not retain the pointers.
+    let moved = unsafe {
+        MoveFileExW(
+            existing.as_ptr(),
+            new.as_ptr(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+        )
+    };
+    if moved == 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
 }
 
 /// Return the verified cache path of `name`, downloading into a unique

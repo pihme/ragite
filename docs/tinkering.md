@@ -1,13 +1,14 @@
 # Tinkering with RAGite
 
-This guide is for contributors and for anyone running a fork. It explains where the chunkers and the search live in the code and what to change for four common experiments:
+This guide is for contributors and for anyone running a fork. It covers **both** usage modes, the SQLite loadable extension and the Rust library, and says which one a change affects. It explains where the chunkers and the search live in the code and what to change for five common experiments:
 
 1. [Add a new document type](#1-add-a-new-document-type)
 2. [Write a new chunker](#2-write-a-new-chunker)
 3. [Change an existing chunker](#3-change-an-existing-chunker)
 4. [Influence search results and the fusion](#4-influence-search-results-and-the-fusion)
+5. [Add a built-in model](#5-add-a-built-in-model)
 
-For using RAGite as it is, read the [user guide](guide.md) instead. Every name below is a real file, type, or function on `main`. If one has moved, trust the code and fix this file in the same pull request.
+For using RAGite as it is, read the [user guide](guide.md) (SQLite loadable extension) or the [Rust library guide](rust-library.md) instead. Every name below is a real file, type, or function on `main`. If one has moved, trust the code and fix this file in the same pull request.
 
 ## Before you start: presets are fixed on purpose
 
@@ -30,7 +31,9 @@ A RAGite build has no runtime switch for chunk size, overlap, fusion constant, w
 | Chunk invariants used by the fuzz targets and TC-250 | `crates/ragite-chunking/src/invariants.rs` |
 | Format check `canonical_format`, chunker dispatch | `crates/ragite/src/context.rs` (engine) and `crates/ragite-sqlite/src/vtab/mod.rs` (extension adapter) |
 | Search: `plan`, `rows`, `vector_ids`, `fts_ids`, `unicode61::tokens` | `crates/ragite-sqlite/src/vtab/search.rs` (`best_index` and `filter` in `vtab/mod.rs` only adapt the SQLite callbacks); the Rust library search is `crates/ragite/src/search.rs`. Token tables: `crates/ragite-chunking/src/unicode61.rs` |
-| Shadow names, lockstep Chunk writes, FTS5 tokenizer, vector distance metric | `crates/ragite-sqlite/src/vtab/shadows.rs` |
+| Storage tables, FTS5 tokenizer, vector distance metric | `crates/ragite/src/table.rs` (`create_table_in`); `crates/ragite-sqlite/src/vtab/shadows.rs` calls it for the extension |
+| Format registry `Context`, `register_chunker`, `prepare` | `crates/ragite/src/context.rs` |
+| Built-in models, model features, weight download | `crates/ragite-models/` (`Cargo.toml`, `build.rs`, `src/lib.rs`) |
 
 Chunking lives in `ragite-chunking` and never links SQLite (REQ-125). Storage, search and format handling live in `ragite`, and `ragite-sqlite` is the thin virtual-table adapter over that engine.
 
@@ -38,15 +41,15 @@ Chunking lives in `ragite-chunking` and never links SQLite (REQ-125). Storage, s
 
 A document type is the `format` value on `INSERT`/`UPDATE` (a media type). It decides which chunker cuts the text. Today exactly four are accepted: `text/plain`, `text/markdown`, `text/html`, and `application/vnd.docling.document+json`.
 
-**Spec first.** REQ-7 and REQ-32 list exactly those four and say *Do not reopen*. A fifth type needs a decision and a spec change. Update REQ-7 and REQ-32, add a section `5.6` that states the cut rules for the type (what a unit is, what `start`/`end` count, what the heading path is, what order Chunks come in), and extend REQ-95 if the type gets a fuzz target. Parsing binary source formats such as PDF or Office is out of scope (REQ-8). Convert those outside RAGite, for example with Docling, and insert the result.
+**Spec first.** REQ-127 lists exactly those four built-in formats. A fifth type needs a decision and a spec change. Update REQ-127, add a section `5.6` that states the cut rules for the type (what a unit is, what `start`/`end` count, what the heading path is, what order Chunks come in), and extend REQ-95 if the type gets a fuzz target. Parsing binary source formats such as PDF or Office is out of scope (REQ-8). Convert those outside RAGite, for example with Docling, and insert the result.
 
 Then the code, in this order:
 
 1. **Chunker in `ragite-chunking`.** Add a module, for example `crates/ragite-chunking/src/asciidoc.rs`, with `pub(crate) fn cut(text: &str) -> Vec<Chunk>`. If some inputs are invalid for the type, return `Result<Vec<Chunk>, String>` the way `chunk_docling` does. The `Err` string becomes the SQLite error message, so it must name the failed check and must not contain document text (REQ-54). See [section 2](#2-write-a-new-chunker) for the rules a chunker has to follow.
 2. **Export it.** In `crates/ragite-chunking/src/lib.rs`, add `mod asciidoc;` and a public entry point, either a wrapper in `lib.rs` next to `chunk_html` or a `pub fn chunk_asciidoc` in the module itself, and add it to the `pub use` line.
-3. **Accept the media type.** In `canonical_format` (`crates/ragite-sqlite/src/vtab/mod.rs`), add an arm that maps the lowercased value to its canonical spelling. Anything without an arm fails with `format is not accepted: …`, and that includes media-type parameters (REQ-72).
-4. **Dispatch to the chunker.** In `write_chunks` (same file), add a `match` arm for the canonical string. The last arm is `_ => chunk_plain(text)`, so by design a type without its own arm is cut as plain text. If your type needs its own cut, add the arm and check the cut with an integration test (step 6).
-5. **Leave the rest alone.** `insert_chunk` writes the chunk row, the vector, and the FTS row for any `Chunk`. `update_document` re-chunks when `text` or `format` changes. Neither needs a change. `meta_json` is reserved for Docling (REQ-16, REQ-19). A new type that wants its own metadata needs a spec change for that as well.
+3. **Register the chunker.** In `Context::new` (`crates/ragite/src/context.rs`), register the new chunker for its canonical media type, next to the four built-in cutters. `Context::prepare` picks the chunker from this registry; an unregistered format fails with `format is not accepted: …` (`Error::UnsupportedFormat`).
+4. **SQLite loadable extension only: accept the media type.** The extension checks formats in its own `canonical_format` (`crates/ragite-sqlite/src/vtab/mod.rs`) before it calls `Context::prepare`. Add an arm that maps the lowercased value to its canonical spelling. Anything without an arm fails with `format is not accepted: …`, and that includes media-type parameters (REQ-72). A format that only a Rust host registers with `Context::register_chunker` needs no change here, because the extension has no way to register chunkers (REQ-138).
+5. **Leave the rest alone.** `insert_chunks` (`crates/ragite/src/store.rs`) writes the chunk row, the vector, and the FTS row for any `Chunk`. The extension's `update_document` re-chunks when `text` or `format` changes. Neither needs a change. `meta_json` is reserved for Docling (REQ-129, REQ-20). A new type that wants its own metadata needs a spec change for that as well.
 6. **Tests.**
    - Unit tests in the new module (`#[cfg(test)] mod tests`, named `tc_<n>_…` after the TESTSPEC cases they check). The existing modules are the model.
    - An integration test file `crates/ragite-sqlite/tests/asciidoc.rs` that drives the `sqlite3` shell through the shared harness (`mod common; use common::{cell, ok};`), as `tests/markdown.rs` and `tests/html.rs` do. Check the stored `format`, the chunk texts, `start`/`end`, `heading_path`, and that `MATCH` finds the content.
@@ -57,7 +60,7 @@ Then the code, in this order:
 
 ## 2. Write a new chunker
 
-There is no `Chunker` trait. A chunker is a plain function from the stored text to a list of `Chunk`s, and `write_chunks` picks one with a `match` on the canonical format:
+A chunker implements the `Chunker` trait (`crates/ragite-chunking/src/lib.rs`): `fn chunk(&self, context: &ChunkContext) -> Result<Vec<Chunk>, String>`. `ChunkContext` carries `title`, `source`, `format` and `text`. The built-in cutters wrap plain functions such as `chunk_markdown` in `MarkdownChunker`. `Context` picks the chunker from its format registry. The heading paths a chunker returns do not include the item title; `Context::prepare` prepends it centrally (REQ-140).
 
 ```rust
 // crates/ragite-chunking/src/lib.rs
@@ -103,10 +106,10 @@ Rules every chunker on `main` follows. A new one should follow them too, or the 
 - **Offsets are Unicode scalars**, the same units as a Rust `char` (REQ-31). For a text format, `text` is the exact slice `chars[start..end]`, and `invariants.rs` (`check_exact_slice`) relies on that. HTML is the documented exception: `start`/`end` cover the source span and `text` is the visible text. Docling counts inside each item's own string.
 - **Length and overlap come from `split_range`.** It ends a piece on a word boundary inside `CHUNK_LIMIT` when the unit has a space, tab, or newline there (REQ-70, REQ-95). The next piece starts on the latest word boundary at least `OVERLAP` scalars earlier, so the copied run can be longer than `OVERLAP`. When no boundary lies that far back, the next piece starts exactly `OVERLAP` scalars earlier. A piece shorter than `OVERLAP` is not copied. A unit with no whitespace in the window is still cut at `CHUNK_LIMIT`. Call it on one unit at a time, so the overlap never crosses a unit boundary. A unit the spec keeps whole, such as a heading, is pushed without `split_range`, as `push_whole` in `markdown.rs` does.
 - **No empty Chunks.** A unit with no characters produces nothing (REQ-36, REQ-48). A whitespace-only unit is still text where the spec says so.
-- **Emission order is the Chunk id order** (REQ-52). `insert_chunk` writes Chunks in the order the `Vec` holds them. If you collect out of order, sort before returning, as `html::cut_pieces` sorts by `start`.
-- **The heading path holds titles only** (REQ-56): no `#` marks and no tags, outermost first. `ragite-sqlite` serialises it with `heading_path_json`.
+- **Emission order is the Chunk id order** (REQ-52). `insert_chunks` writes Chunks in the order the `Vec` holds them. If you collect out of order, sort before returning, as `html::cut_pieces` sorts by `start`.
+- **The heading path holds titles only** (REQ-134): no `#` marks and no tags, outermost first, without the item title. `heading_path_json` (`crates/ragite/src/store.rs`) serialises it.
 - **Never panic.** The chunker must finish on any Unicode input (REQ-95). The fuzz targets check this. The `guard` around the virtual-table callbacks catches a panic, but the statement then fails with a generic error instead of a message that names the check.
-- **What gets embedded and indexed is `Chunk.text` only** (REQ-61). The heading path and `meta_json` are not part of the vector or the FTS row. If you want headings to affect search, that is a spec change in `insert_chunk`, not in the chunker.
+- **What gets embedded and indexed is the heading path followed by `Chunk.text`** (REQ-133). `Chunk::embedding_text` joins each heading-path entry, one per line, with the Chunk text; `meta_json` is not part of the vector or the FTS row. If you want headings to affect search differently, that is a spec change in `embedding_text` and `insert_chunks`, not in the chunker.
 
 Tests for a new chunker: unit tests with exact `text`/`start`/`end`/`heading_path` expectations (see `tc_160_plain_blank_line` in `lib.rs` and the tests in `markdown.rs`), a case longer than 512 scalars that checks the split and the 64-scalar overlap (the model is `tc_200_overlap_copies_the_last_n_scalars`), an empty input, and a `check_…` invariant plus fuzz target as described in step 6 above.
 
@@ -157,13 +160,13 @@ None of these can be set from SQL or at `CREATE VIRTUAL TABLE`. Each one is a co
 | --- | --- | --- | --- |
 | RRF constant k | 60 | `const RRF_K` in `crates/ragite/src/search.rs` (private) | REQ-15, REQ-66, REQ-80 |
 | Weights of the two lists | equal, implicitly | `add_ranks` is called with the same formula for both lists, and there is no weight parameter | REQ-15, REQ-66 |
-| Candidate depth per list | 50 | `FUSION_DEPTH` in `lib.rs`, used by `search::rows` for both lists and as `estimatedRows` on the MATCH plan | REQ-15, REQ-38, section 8.1 |
+| Candidate depth per list | 50 | `FUSION_DEPTH` in `crates/ragite/src/search.rs`, used for both lists and as `estimatedRows` on the extension's MATCH plan | REQ-15, REQ-38, section 8.1 |
 | Document score | best Chunk (max) | `best_document_scores` | section 4.5 intro, REQ-80 |
 | Tie order | `doc_id`, then Chunk id | `order_fused_chunks`, `best_document_scores` | REQ-41 |
-| Vector metric | cosine | `distance_metric=cosine` in `create_shadows` | REQ-66 |
+| Vector metric | cosine | `distance_metric=cosine` in `create_table_in` (`crates/ragite/src/table.rs`) | REQ-66 |
 | Maximum cosine distance | the table's model-descriptor cosine cutoff | the descriptor's `cosine_cutoff`, applied in `vector_ids` after the KNN | REQ-132 |
 | FTS query | AND of quoted `unicode61` tokens, no operators | `fts_and` | REQ-75 |
-| FTS tokenizer | `unicode61`, no stemming | `tokenize = 'unicode61'` in `create_shadows` | REQ-28 |
+| FTS tokenizer | `unicode61`, no stemming | `tokenize = 'unicode61'` in `create_table_in` (`crates/ragite/src/table.rs`) | REQ-28 |
 | BM25 column weights | FTS5 defaults (one column) | `bm25({name})` in `fts_ids` | none |
 | Query/passage prefixes | empty for the built-in Model | the model's own prefixes in `ragite-models` | REQ-131 |
 | Score cutoff | none | a comparison on `score` is not a cutoff; the floor is the cosine distance above, applied before fusion | section 4.5 intro, REQ-66 |
@@ -173,7 +176,7 @@ Points that tend to surprise people:
 
 - **Vector neighbors past a fixed distance are left out.** `vector_ids` asks sqlite-vec for the `FUSION_DEPTH` nearest Chunks, then drops a neighbor whose cosine distance is NULL or greater than the table's model-descriptor cosine cutoff. The Chunks that stay are ranked from 1, closest first. The full-text list is not shortened, so a full-text hit can still be the only reason a row comes back. When both lists are empty, `MATCH` returns no rows. `score` is still a rank among the rows that remain. There is no score cutoff. `tc_27_same_scores_and_fixed_depth` checks that two searches return the same Scores and that the caller has no `k` argument.
 - **`=` and `IN` select Chunks before the depth cut (REQ-99).** `search::plan` consumes those constraints with `MATCH` and records the columns in `idxStr`. `chunk_id_restriction` turns them into Chunk ids. `vector_ids` passes that set into the KNN as `rowid IN`, and `fts_ids` applies it before `LIMIT`. A `rowid` equality keeps the search plan. A join key on a RAGite column is one of those constraints, and the constrained plan costs less than `MATCH` alone so an inner join uses it (REQ-102). `score` (REQ-100), `LIMIT`, `OFFSET`, and `ORDER BY` (REQ-101), a predicate that names only another table (REQ-102), and `LIKE` and the inequalities (REQ-103) stay on the fused rows. The caller-facing account is in the user guide, section 3, "Narrowing a search". `tests/search.rs` checks this as TC-272 through TC-282.
-- **Changing `create_shadows` affects only new tables.** The tokenizer and the distance metric are fixed into each table when it is created. Existing databases keep what they were created with.
+- **Changing the storage creation in `create_table_in` affects only new tables.** The tokenizer and the distance metric are fixed into each table when it is created. Existing databases keep what they were created with.
 - **Changing `RRF_K` changes every expected Score in the tests.** `search.rs` unit tests and `tests/search.rs` assert literal values such as `2.0 / 61.0`.
 
 ### Ways to influence results without a code change
@@ -207,9 +210,41 @@ Everything SQL can do on top of the returned rows:
 
 Search changes are judged on numbers. The benchmark in [bench/README.md](../bench/README.md) runs the hybrid `MATCH` path (`bench/run_quality.py`, mode `hybrid`) on MTEB SciFact, NFCorpus, and FiQA and reports nDCG@10 and Recall@10. Run it on your branch through the manual **Model benchmark** workflow, for example `gh workflow run bench.yml --ref <your-branch>`. Compare against `bench/RESULTS.md` and put the numbers in the pull request.
 
+## 5. Add a built-in model
+
+A built-in model is compiled into the binary together with its weights. It lives in `crates/ragite-models`, behind its own Cargo feature, and is used by **both** the SQLite loadable extension and the Rust library (through `ragite-models`). Today the only built-in model is `potion-multilingual-128M`. Adding another one is a code change in a fork or, upstream, a spec decision first.
+
+The **Rust library** has a second option that needs no fork and no Cargo feature: the host implements `ragite_embedding::Embedder` (re-exported as `ragite::Embedder`) in its own code and passes the embeddings, or the embedder, to RAGite. See the [Rust library guide](rust-library.md#embeddings). The SQLite loadable extension cannot do this; it uses built-in models only (REQ-138).
+
+### Built-in models in `ragite-models`
+
+1. **Feature.** In `crates/ragite-models/Cargo.toml`, add a feature next to the existing one, for example `<model-feature> = ["dep:model2vec-rs"]` if the model is a Model2Vec model. `default = []` is intentional: no model is compiled in unless a feature is selected (REQ-143). A model that needs another runtime needs its own optional dependency instead.
+2. **Weights at build time.** In `crates/ragite-models/build.rs`, run the fetch and embed steps only when the feature is selected. Cargo sets `CARGO_FEATURE_<NAME>` for each enabled feature, with `-` turned into `_` and upper case, so `potion-multilingual-128M` is checked as `CARGO_FEATURE_POTION_MULTILINGUAL_128M`. Pin the Hugging Face repository and revision, and the SHA-256 of `config.json`, `tokenizer.json` and `model.safetensors`, as the existing constants `HF_REPO`, `REVISION` and `FILES` do. The weights are linked with the assembler's `.incbin` (`write_weights_asm`), not `include_bytes!`, because rustc holds an included file in memory several times over. `RAGITE_MODEL_CACHE_DIR` overrides the download cache; otherwise the files go to `target/ragite-model-cache/<revision>` in the workspace. The build needs `curl` and checks the SHA-256 on every cache hit and after every download.
+3. **Module.** Add `crates/ragite-models/src/<model>.rs`, modelled on `src/potion_multilingual_128m.rs`: a `TECHNICAL_ID` (`name@revision`, the same revision as `build.rs`), the dimension, the cosine cutoff and the query and passage prefixes, a `descriptor()` that returns the `ModelDescriptor`, a loader such as `model()`, and an implementation of `ragite_embedding::Embedder`. Include the generated assembly with `global_asm!` and read the linked weights, as that file does.
+4. **Wire it in.** In `crates/ragite-models/src/lib.rs`, declare the module behind its feature (`#[cfg(feature = "<model-feature>")] pub mod <model>;`) and add it to `available_models()` and `embedder_for()`. `default_model()` returns the first entry of `available_models()`.
+5. **Forward the feature to the extension.** In `crates/ragite-sqlite/Cargo.toml`, add `<model-feature> = ["ragite-models/<model-feature>"]`, as `potion-multilingual-128M = ["ragite-models/potion-multilingual-128M"]` does.
+6. **Notices.** Record the model and its license in `THIRD_PARTY_NOTICES.md`.
+
+### Enable the feature at build time
+
+- **SQLite loadable extension:** build with the feature, for example
+
+  ```bash
+  cargo build --release -p ragite-sqlite --features potion-multilingual-128M
+  ```
+
+  Replace `potion-multilingual-128M` with `<model-feature>`. The extension reports the models of its build through `ragite_list_models()` and `ragite_default_model()`. A build without a model feature has no built-in model.
+- **Rust library:** depend on `ragite-models` with the feature:
+
+  ```toml
+  ragite-models = { git = "https://github.com/pihme/ragite", tag = "ragite/v2.0.0", default-features = false, features = ["<model-feature>"] }
+  ```
+
+  For a fork, use the fork's Git URL or a `path` dependency. Then get the embedder with `ragite_models::embedder_for(<technical id>)`. Alternatively, implement `Embedder` in host code, as described above.
+
 ## Running the tests
 
-A full `make test` builds the extension three times and embeds the 129 MB Model, so it needs a few GB of RAM and disk (see [CONTRIBUTING.md](../CONTRIBUTING.md#build-and-test-locally)). CI runs it on every pull request. While you work, the smaller loops are usually enough:
+A full `make test` builds the extension three times and embeds the built-in Model (about 512 MB of weights; the release `libragite.so` is about 536 MB), so it needs a few GB of RAM and disk (see [CONTRIBUTING.md](../CONTRIBUTING.md#build-and-test-locally)). CI runs it on every pull request. While you work, the smaller loops are usually enough:
 
 ```bash
 # Chunker and fusion unit tests, without embedding the Model (fast, low memory)

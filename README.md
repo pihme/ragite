@@ -113,7 +113,7 @@ Out of scope: parsing source formats (PDF, Office, ...), answer generation and e
 **SQLite loadable extension only**
 
 - The prebuilt release binary is `libragite.so` for Linux x86-64 only. On other platforms, build the extension yourself.
-- The extension uses built-in models only, selected at build time by a Cargo feature. It does not load a model at run time and accepts neither custom chunkers nor caller-supplied embeddings. The release build contains one model, potion-multilingual-128M.
+- The extension uses built-in models only, selected at build time by a Cargo feature (see [Add a built-in model](docs/tinkering.md#5-add-a-built-in-model)). It does not load a model at run time and accepts neither custom chunkers nor caller-supplied embeddings. The release build contains one model, potion-multilingual-128M.
 - It accepts only the four built-in formats.
 - It is a SQLite virtual table: `ALTER TABLE ... RENAME` is rejected, and the internal storage tables are an implementation detail.
 
@@ -122,7 +122,7 @@ Out of scope: parsing source formats (PDF, Office, ...), answer generation and e
 - The host supplies and links SQLite; RAGite does not bundle SQLite and never opens a database file.
 - The host connection is passed as a raw handle through `unsafe Connection::from_raw`, so the host must guarantee that the handle is valid and outlives the RAGite calls.
 - It is a Git dependency (`tag = "ragite/v2.0.0"`), not a crates.io package.
-- The built-in model is available only through the optional `ragite-models` crate with the feature `potion-multilingual-128M`. Without it, the host supplies embeddings and query embeddings itself.
+- The built-in model is available only through the optional `ragite-models` crate with the feature `potion-multilingual-128M`. Without it, the host supplies embeddings and query embeddings itself, or implements its own `Embedder` (see [Add a built-in model](docs/tinkering.md#5-add-a-built-in-model)).
 - RAGite never commits or rolls back; transactions and retries are the host's job.
 
 **Both**

@@ -73,7 +73,7 @@ fn tc_46_tc_97_tc_138_tc_141_heading_chunks_and_empty_title() {
 }
 
 #[test]
-fn tc_139_tc_168_tc_169_tc_201_paths_and_heading_line() {
+fn tc_139_tc_168_tc_169_tc_201_tc_298_paths_and_heading_line() {
     let rows = ok(
         "CREATE VIRTUAL TABLE docs USING ragite;
          INSERT INTO docs(text, format) VALUES ('## Title' || char(10) || char(10) || 'Body', 'text/markdown');

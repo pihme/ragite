@@ -423,7 +423,7 @@ fn tc_172_tc_190_tc_191_ids_start_at_one() {
 }
 
 #[test]
-fn tc_77_stored_text_is_unchanged_for_each_format() {
+fn tc_77_tc_307_stored_text_is_unchanged_for_each_format() {
     let rows = ok(
         "CREATE VIRTUAL TABLE docs USING ragite;
          INSERT INTO docs(text, format) VALUES ('# Title', 'text/markdown');

@@ -199,7 +199,7 @@ fn query(model_id: &str, vector: Vec<f32>) -> QueryEmbedding {
 }
 
 #[test]
-fn tc_324_create_table_writes_ordinary_tables_and_meta() {
+fn tc_291_tc_324_create_table_writes_ordinary_tables_and_meta() {
     let db = TestDb::open();
     let conn = db.conn();
     let table = create_table(&conn, "docs", &descriptor()).unwrap();
@@ -367,7 +367,7 @@ fn tc_314_store_keeps_caller_offsets_and_metadata() {
 }
 
 #[test]
-fn tc_311_host_table_joins_to_storage_and_returns_positions() {
+fn tc_292_tc_311_host_table_joins_to_storage_and_returns_positions() {
     let db = TestDb::open();
     let conn = db.conn();
     let table = create_table(&conn, "docs", &descriptor()).unwrap();
@@ -395,7 +395,7 @@ fn tc_311_host_table_joins_to_storage_and_returns_positions() {
 }
 
 #[test]
-fn tc_305_replace_and_delete_are_atomic_and_ids_are_stable() {
+fn tc_291_tc_293_tc_305_replace_and_delete_are_atomic_and_ids_are_stable() {
     let db = TestDb::open();
     let conn = db.conn();
     let table = create_table(&conn, "docs", &descriptor()).unwrap();
@@ -801,7 +801,7 @@ fn tc_322_search_inputs_are_validated() {
 }
 
 #[test]
-fn tc_302_tc_317_tc_129_hybrid_search_orders_limits_and_applies_cutoff() {
+fn tc_291_tc_293_tc_302_tc_317_tc_129_hybrid_search_orders_limits_and_applies_cutoff() {
     let db = TestDb::open();
     let conn = db.conn();
     let table = create_table(&conn, "docs", &descriptor()).unwrap();
@@ -1611,7 +1611,7 @@ fn chunk_context<'a>(format: &'a str, text: &'a str, title: Option<&str>) -> Chu
 }
 
 #[test]
-fn tc_325_tc_312_context_registers_custom_chunkers_and_builtin_formats() {
+fn tc_309_tc_325_tc_312_context_registers_custom_chunkers_and_builtin_formats() {
     let mut context = Context::new();
     for format in [
         "text/plain",
@@ -1788,7 +1788,7 @@ fn tc_312_tc_294_tc_325_registry_lives_in_the_context_not_the_database() {
 }
 
 #[test]
-fn tc_296_tc_313_tc_314_pre_cut_chunks_keep_boundaries_offsets_paths_and_metadata() {
+fn tc_296_tc_309_tc_313_tc_314_pre_cut_chunks_keep_boundaries_offsets_paths_and_metadata() {
     let db = TestDb::open();
     let conn = db.conn();
     let table = create_table(&conn, "docs", &descriptor()).unwrap();
@@ -2974,4 +2974,90 @@ fn dropping_a_1_1_table_removes_the_model_and_leaves_other_tables() {
         text_column(&db, "SELECT name FROM widgets"),
         vec!["kept".to_string()]
     );
+}
+
+#[test]
+fn tc_301_full_text_search_folds_case_and_diacritics_in_four_languages() {
+    let db = TestDb::open();
+    let conn = db.conn();
+    let table = create_table(&conn, "docs", &descriptor()).unwrap();
+
+    // (language, stored text, queries that must find it). The stored vectors
+    // point away from the query vector, so only the full-text ranking can
+    // return a hit and the vector ranking cannot mask a tokenizer miss.
+    let cases: [(&str, &str, &[&str]); 4] = [
+        (
+            "English",
+            "The CAF\u{c9} serves a na\u{ef}ve R\u{e9}sum\u{e9}.",
+            &["cafe", "CAFE", "naive", "resume", "cafe naive"],
+        ),
+        (
+            "German",
+            "Die \u{dc}bung f\u{fc}r den \u{c4}pfelbaum und das \u{d6}l.",
+            &[
+                "ubung",
+                "UBUNG",
+                "\u{fc}bung",
+                "apfelbaum",
+                "ol",
+                "Ubung Apfelbaum",
+            ],
+        ),
+        (
+            "Spanish",
+            "La CANCI\u{d3}N del ni\u{f1}o y el ping\u{fc}ino.",
+            &[
+                "cancion",
+                "Canci\u{f3}n",
+                "nino",
+                "pinguino",
+                "cancion nino",
+            ],
+        ),
+        (
+            "Portuguese",
+            "A a\u{e7}\u{e3}o do cora\u{e7}\u{e3}o em S\u{e3}o Paulo.",
+            &["acao", "A\u{c7}\u{c3}O", "coracao", "sao", "acao coracao"],
+        ),
+    ];
+    let mut ids = Vec::new();
+    for (language, text, _) in cases {
+        let end = text.chars().count();
+        let id = insert_document(
+            &conn,
+            &table,
+            &doc(language, text),
+            &[chunk(text, 0, end, &[1.0, 0.0])],
+        )
+        .unwrap();
+        ids.push(id);
+    }
+
+    let far = query("test-model@rev1", vec![-1.0, 0.0]);
+    for ((language, text, queries), id) in cases.iter().zip(&ids) {
+        for q in *queries {
+            let request = SearchRequest {
+                query_text: Some(q),
+                query_embedding: Some(&far),
+                limit: None,
+                candidate_filter: None,
+            };
+            let hits = search_chunks(&conn, &table, &request).unwrap();
+            assert_eq!(
+                hits.iter().map(|hit| hit.doc_id).collect::<Vec<_>>(),
+                vec![*id],
+                "{language}: {q:?} should find only {text:?}"
+            );
+            assert_eq!(hits[0].chunk, *text, "{language}: {q:?}");
+        }
+    }
+
+    // No stemming: a prefix of a token is not a hit.
+    let request = SearchRequest {
+        query_text: Some("canci"),
+        query_embedding: Some(&far),
+        limit: None,
+        candidate_filter: None,
+    };
+    assert!(search_chunks(&conn, &table, &request).unwrap().is_empty());
 }

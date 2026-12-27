@@ -147,7 +147,7 @@ fn tc_77_tc_96_tc_155_tc_156_empty_docling_is_stored() {
 }
 
 #[test]
-fn tc_47_tc_132_tc_150_stored_chunks_follow_the_walk() {
+fn tc_47_tc_132_tc_150_tc_307_stored_chunks_follow_the_walk() {
     let blanks = json!({
         "schema_name": "DoclingDocument",
         "texts": [
@@ -430,7 +430,7 @@ fn tc_241_sibling_section_header_is_stored_on_the_following_chunk() {
 }
 
 #[test]
-fn tc_308_v143_fixtures_store_pages_paths_and_element_refs() {
+fn tc_298_tc_308_v143_fixtures_store_pages_paths_and_element_refs() {
     let rows = ok(&format!(
         "CREATE VIRTUAL TABLE docs USING ragite;
          {}{}{}

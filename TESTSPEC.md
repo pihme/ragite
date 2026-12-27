@@ -481,13 +481,19 @@ Unless a case says otherwise:
 
 - **TC-291** A Rust program uses the host connection to create a Table, store a Document with chunks and embeddings, update it, delete it and search, without loading a SQLite extension.
 
+  Covered by `tc_291_tc_324_create_table_writes_ordinary_tables_and_meta`, `tc_291_tc_293_tc_305_replace_and_delete_are_atomic_and_ids_are_stable` and `tc_291_tc_293_tc_302_tc_317_tc_129_hybrid_search_orders_limits_and_applies_cutoff` in `crates/ragite/src/tests.rs`.
+
 ## REQ-107
 
 - **TC-292** A host table with item fields joins to the Ragite storage tables in the same SQLite file and returns the fields with the Document id and Chunk position.
 
+  Covered by `tc_292_tc_311_host_table_joins_to_storage_and_returns_positions` in `crates/ragite/src/tests.rs`.
+
 ## REQ-108
 
 - **TC-293** Insert, update and delete preserve stable document ids, assign new chunk ids on rewrite, never reuse deleted ids, and every hit links to its Document and offsets.
+
+  Covered by `tc_291_tc_293_tc_305_replace_and_delete_are_atomic_and_ids_are_stable` and `tc_291_tc_293_tc_302_tc_317_tc_129_hybrid_search_orders_limits_and_applies_cutoff` in `crates/ragite/src/tests.rs`.
 
 ## REQ-109
 
@@ -509,6 +515,8 @@ Unless a case says otherwise:
 
 - **TC-298** Markdown, HTML and Docling Documents store and return their heading paths and metadata.
 
+  Covered by `tc_139_tc_168_tc_169_tc_201_tc_298_paths_and_heading_line` (Markdown), `tc_46_tc_97_tc_138_tc_139_tc_141_tc_170_tc_298_headings` (HTML) and `tc_298_tc_308_v143_fixtures_store_pages_paths_and_element_refs` (Docling) in `crates/ragite-sqlite/tests`.
+
 ## REQ-114
 
 - **TC-299** A build with the `potion-multilingual-128M` feature embeds and searches text in English, German, Spanish and Portuguese, and the Table reports that model's technical id.
@@ -520,6 +528,8 @@ Unless a case says otherwise:
 ## REQ-116
 
 - **TC-301** Full-text searches in English, German, Spanish and Portuguese match case and diacritic variants and multi-token queries without stemming.
+
+  Covered by `tc_301_full_text_search_folds_case_and_diacritics_in_four_languages` in `crates/ragite/src/tests.rs`, which searches through the Rust search API with a query vector outside the cutoff, so only full-text hits count. `tc_299_tc_301_multilingual_embeddings_rank_matching_passage` covers the embedding side.
 
 ## REQ-117
 
@@ -545,6 +555,8 @@ Unless a case says otherwise:
 
 - **TC-307** Inserting `text/plain`, `text/markdown`, `text/html` and Docling JSON, including a Docling document without picture data, stores text only and no binary content.
 
+  Covered by `tc_77_tc_307_stored_text_is_unchanged_for_each_format` and `tc_47_tc_132_tc_150_tc_307_stored_chunks_follow_the_walk` (Docling picture without image data) in `crates/ragite-sqlite/tests`.
+
 ## REQ-123
 
 - **TC-308** Fixtures from `docling-serve` v1.43.0 (text PDF, scanned PDF, DOCX with headings and table) produce the expected chunks, heading paths, pages and element references; the schema version is recorded and an unknown version warns without failing.
@@ -552,6 +564,8 @@ Unless a case says otherwise:
 ## REQ-124
 
 - **TC-309** Formats and caller-owned fields used by the later Rinnsale are stored and searched without changing the Ragite core.
+
+  Covered by `tc_309_tc_325_tc_312_context_registers_custom_chunkers_and_builtin_formats` and `tc_296_tc_309_tc_313_tc_314_pre_cut_chunks_keep_boundaries_offsets_paths_and_metadata` (caller-supplied heading paths and metadata) in `crates/ragite/src/tests.rs`.
 
 ## REQ-125
 

@@ -545,17 +545,24 @@ pub fn drop_table(conn: &Connection, name: &str) -> Result<(), Error> {
 }
 
 /// Drop a Table's storage tables and metadata in a specific schema.
+///
+/// `<name>_model` is the RAGite 1.1 descriptor table. A 2.0 table has no such
+/// table; `IF EXISTS` makes the extra drop a no-op there. The virtual tables
+/// themselves are removed by `DROP TABLE` in SQLite, which calls this for the
+/// shadows.
 pub fn drop_table_in(conn: &Connection, schema: Option<&str>, name: &str) -> Result<(), Error> {
     let table = Table {
         storage: Storage::new(schema, name),
         descriptor: ModelDescriptor::new("", 0, 0.0),
     };
+    let model = format!("{name}_model");
     for storage in [
         table.fts_table(),
         table.vec_table(),
         table.chunk_rows_table(),
         table.documents_table(),
         table.meta_table(),
+        model,
     ] {
         conn.exec(
             &format!("DROP TABLE IF EXISTS {}", table.qualified(&storage)),

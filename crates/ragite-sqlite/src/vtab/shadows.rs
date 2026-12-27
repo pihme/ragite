@@ -73,36 +73,63 @@ pub(super) fn create_storage(
 pub(super) fn destroy_storage(db: *mut sqlite3, schema: &str, table: &str) -> Result<(), String> {
     let storage = Storage::new(Some(schema), table);
     let key = super::drop_key(schema, &storage.chunks());
-    ALLOW_DROP.lock().expect("drop set").insert(key.clone());
-    let drop_companion = sql::exec(
-        db,
-        &format!(
-            "DROP TABLE IF EXISTS {}",
-            storage.qualified(&storage.chunks())
-        ),
-    );
-    ALLOW_DROP.lock().expect("drop set").remove(&key);
-    drop_companion?;
+    // The companion's own `xDestroy` is already running. Dropping it again
+    // from here would re-enter that destroy.
+    let skip_companion = super::DROPPING_COMPANION
+        .lock()
+        .expect("dropping set")
+        .contains(&key);
+    if !skip_companion {
+        ALLOW_DROP.lock().expect("drop set").insert(key.clone());
+        let drop_companion = sql::exec(
+            db,
+            &format!(
+                "DROP TABLE IF EXISTS {}",
+                storage.qualified(&storage.chunks())
+            ),
+        );
+        ALLOW_DROP.lock().expect("drop set").remove(&key);
+        drop_companion?;
+    }
     let conn = unsafe { Connection::from_raw(db.cast()) };
     ragite::drop_table_in(&conn, Some(schema), table).map_err(|err| err.to_string())
 }
 
+/// True when `table` is a RAGite 1.1 schema. A missing table is `Ok(false)`.
+/// This does not write.
+pub(super) fn is_legacy_schema(
+    db: *mut sqlite3,
+    schema: &str,
+    table: &str,
+) -> Result<bool, String> {
+    if sql::exists(db, schema, &format!("{table}_meta"))? {
+        return Ok(false);
+    }
+    let conn = unsafe { Connection::from_raw(db.cast()) };
+    match ragite::open_table_in(&conn, Some(schema), table) {
+        Err(ragite::Error::LegacySchema(_)) => Ok(true),
+        Err(ragite::Error::TableMissing(_)) => Ok(false),
+        Err(err) => Err(err.to_string()),
+        Ok(_) => Ok(false),
+    }
+}
+
+pub(super) fn legacy_message(table: &str) -> String {
+    ragite::Error::LegacySchema(table.to_string()).to_string()
+}
+
 /// Fail when `table` is a RAGite 1.1 schema. A missing table is left for the
-/// caller. This does not write.
+/// caller. This does not write. `xConnect` does not use this: `DROP TABLE`
+/// has to connect before `xDestroy` can remove the old shadows.
 pub(super) fn reject_legacy_schema(
     db: *mut sqlite3,
     schema: &str,
     table: &str,
 ) -> Result<(), String> {
-    if sql::exists(db, schema, &format!("{table}_meta"))? {
-        return Ok(());
-    }
-    let conn = unsafe { Connection::from_raw(db.cast()) };
-    match ragite::open_table_in(&conn, Some(schema), table) {
-        Err(err @ ragite::Error::LegacySchema(_)) => Err(err.to_string()),
-        Err(ragite::Error::TableMissing(_)) => Ok(()),
-        Err(err) => Err(err.to_string()),
-        Ok(_) => Ok(()),
+    if is_legacy_schema(db, schema, table)? {
+        Err(legacy_message(table))
+    } else {
+        Ok(())
     }
 }
 

@@ -19,7 +19,7 @@ RAGite is an embeddable retrieval component for retrieval-augmented generation (
 
 ## Quickstart
 
-Download `libragite.so` from the [latest release](https://github.com/pihme/ragite/releases/latest) (Linux x86-64), or build it with `cargo build -p ragite-sqlite --release --features potion-multilingual-128M` (see [CONTRIBUTING.md](CONTRIBUTING.md)). Start `sqlite3` in the directory that holds the file:
+Download `libragite.so` from the [2.0.0-rc.1 pre-release](https://github.com/pihme/ragite/releases/tag/ragite/v2.0.0-rc.1) (Linux x86-64), or build it with `cargo build -p ragite-sqlite --release --features potion-multilingual-128M` (see [CONTRIBUTING.md](CONTRIBUTING.md)). Start `sqlite3` in the directory that holds the file:
 
 ```sql
 SELECT load_extension('./libragite');
@@ -59,9 +59,9 @@ Where those presets live in the code, and how to add a document type, write or c
 
 ## Status
 
-Version 1.0 delivers the interface above. Releases follow Semantic Versioning: a breaking change to the SQL interface, or one that requires re-indexing, comes only with a new major version. The current release is on the [releases page](https://github.com/pihme/ragite/releases/latest). See [ROADMAP.md](ROADMAP.md) for what version 2.0 will deliver.
+Version 2.0 delivers the interface above. It is published so far as the pre-release [2.0.0-rc.1](https://github.com/pihme/ragite/releases/tag/ragite/v2.0.0-rc.1). The [latest release](https://github.com/pihme/ragite/releases/latest) is still 1.1.10, from the 1.x line, whose release build uses potion-retrieval-32M. Releases follow Semantic Versioning: a breaking change to the SQL interface, or one that requires re-indexing, comes only with a new major version. See [ROADMAP.md](ROADMAP.md) for the planned scope of version 2.0.
 
-The design lives in [SPEC.md](SPEC.md). Version 1 uses potion-multilingual-128M (256 dimensions; the weights are embedded in `libragite.so`), chunks of at most 512 Unicode scalars split on a word boundary with an overlap of 64, and takes the 50 best full-text chunks and up to 50 vector neighbors, then drops vector neighbors farther than the table's recorded cosine cutoff (1.0 for potion-multilingual-128M until calibrated privately).
+The design lives in [SPEC.md](SPEC.md). Version 2.0 uses potion-multilingual-128M (256 dimensions; the weights are embedded in `libragite.so`), chunks of at most 512 Unicode scalars split on a word boundary with an overlap of 64, and takes the 50 best full-text chunks and up to 50 vector neighbors, then drops vector neighbors farther than the table's recorded cosine cutoff (1.0 for potion-multilingual-128M until calibrated privately).
 
 ## Benchmark
 

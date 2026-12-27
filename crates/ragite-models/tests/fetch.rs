@@ -4,7 +4,7 @@ use std::ffi::OsStr;
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier};
 use std::thread;
 
@@ -397,5 +397,117 @@ fn parallel_downloads_do_not_clobber_one_temporary_file() {
     }
     let dest = fs::read(dir.path().join("model.safetensors")).unwrap();
     assert!(dest == b"one" || dest == b"two", "{dest:?}");
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+}
+
+const VERIFIED: &[u8] = b"verified-bytes";
+
+/// Counts a finished installer on every exit, including a panic, so readers stop.
+struct Finish<'a>(&'a AtomicUsize);
+
+impl Drop for Finish<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_add(1, Ordering::Release);
+    }
+}
+
+fn classify_cached(file: &Path) -> String {
+    match fs::read(file) {
+        Ok(bytes) if bytes == VERIFIED => "verified".into(),
+        _ => "other".into(),
+    }
+}
+
+/// After a verified install has been published, only those bytes are allowed.
+/// `NotFound` is never allowed: the destination is seeded and then replaced.
+fn observe_destination(dest: &Path, published: &AtomicBool) -> io::Result<()> {
+    let published = published.load(Ordering::Acquire);
+    match fs::read(dest) {
+        Ok(bytes) if bytes == VERIFIED || (!published && bytes == b"corrupt") => Ok(()),
+        Ok(bytes) => Err(io::Error::other(format!(
+            "destination bytes changed: {bytes:?}, published={published}"
+        ))),
+        Err(err) if err.kind() == ErrorKind::NotFound => {
+            Err(io::Error::other("destination disappeared"))
+        }
+        Err(err) => Err(err),
+    }
+}
+
+#[test]
+fn parallel_installs_keep_a_verified_destination_visible() {
+    const INSTALLERS: usize = 8;
+    const READERS: usize = 2;
+    const ROUNDS: usize = 40;
+    let dir = Scratch::new();
+    let dest = dir.path().join("model.safetensors");
+    fs::write(&dest, b"corrupt").unwrap();
+
+    let ready = Arc::new(Barrier::new(INSTALLERS));
+    let published = Arc::new(AtomicBool::new(false));
+    let finished = Arc::new(AtomicUsize::new(0));
+
+    thread::scope(|scope| {
+        let mut handles = Vec::new();
+        for _ in 0..READERS {
+            let dest = dest.clone();
+            let published = Arc::clone(&published);
+            let finished = Arc::clone(&finished);
+            handles.push(scope.spawn(move || {
+                while finished.load(Ordering::Acquire) < INSTALLERS {
+                    observe_destination(&dest, &published)?;
+                    thread::yield_now();
+                }
+                observe_destination(&dest, &published)
+            }));
+        }
+        for _ in 0..INSTALLERS {
+            let cache = dir.path().to_path_buf();
+            let dest = dest.clone();
+            let ready = Arc::clone(&ready);
+            let published = Arc::clone(&published);
+            let finished = Arc::clone(&finished);
+            handles.push(scope.spawn(move || {
+                let _done = Finish(&finished);
+                ready.wait();
+                let token = next_download_token();
+                let path = ensure_cached_file(
+                    &cache,
+                    "model.safetensors",
+                    "verified",
+                    &token,
+                    |tmp| {
+                        fs::write(tmp, VERIFIED)?;
+                        Ok(())
+                    },
+                    classify_cached,
+                )?;
+                published.store(true, Ordering::Release);
+                // Re-read as soon as this install returns. Another installer may
+                // still be replacing the same path.
+                for _ in 0..2000 {
+                    observe_destination(&path, &published)?;
+                }
+                for _ in 0..ROUNDS {
+                    let token = next_download_token();
+                    let tmp = download_temp_path(&cache, "model.safetensors", &token)?;
+                    fs::write(&tmp, VERIFIED)?;
+                    install_verified_temp(&tmp, &dest)?;
+                    published.store(true, Ordering::Release);
+                    observe_destination(&dest, &published)?;
+                }
+                Ok(())
+            }));
+        }
+        for handle in handles {
+            handle
+                .join()
+                .expect("install thread panicked")
+                .expect("parallel install failed");
+        }
+    });
+
+    assert!(published.load(Ordering::Acquire));
+    assert_eq!(fs::read(&dest).unwrap(), VERIFIED);
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
 }
